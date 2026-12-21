@@ -1,6 +1,6 @@
 # ============================================================
 # render-sprite.ps1 - draw every frame of a .rkspr to one PNG, off screen.
-# ASCII only (PS 5.1 decodes a BOM-less .ps1 as ANSI).
+# Runs on PowerShell 7 (pwsh).
 #
 # Same reason render-preview.ps1 exists: a process launched by an agent has no
 # interactive desktop [R-033], so the only honest way to draw a character is to
@@ -9,8 +9,8 @@
 # a two-frame loop that shifts the whole body, a colour that vanishes against
 # the card behind it.
 #
-#   powershell -STA -File harness\ui\render-sprite.ps1
-#   powershell -STA -File harness\ui\render-sprite.ps1 -Scale 8 -Signal '#FF3D7F'
+#   pwsh -STA -File harness\ui\render-sprite.ps1
+#   pwsh -STA -File harness\ui\render-sprite.ps1 -Scale 8 -Signal '#FF3D7F'
 # ============================================================
 
 param(

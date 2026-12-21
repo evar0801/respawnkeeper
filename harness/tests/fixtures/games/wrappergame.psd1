@@ -1,7 +1,7 @@
 @{
   # ============================================================
   # wrappergame - a THROWAWAY game template. Not a game anybody plays.
-  # ASCII only (PS 5.1 decodes BOM-less files as ANSI).
+  # Runs on PowerShell 7 (pwsh).
   #
   # WHY THIS EXISTS ([R-084]).
   #
@@ -55,7 +55,7 @@
   # being evidence about the game.
   capture = @{ stdout = $false }
 
-  # A .ps1 because Request-RkStop runs stop scripts with `powershell -File`
+  # A .ps1 because Request-RkStop runs stop scripts with `pwsh -File`
   # whatever their extension - a .bat here would fail to launch and the test
   # would be measuring the wrong thing.
   stop = @{ kind = 'script'; script = 'stop-fake.ps1'; timeoutSec = 60 }

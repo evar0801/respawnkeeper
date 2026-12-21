@@ -1,6 +1,6 @@
 # ============================================================
 # rk-lock.ps1 - the repair lock  (respawnkeeper stage 1)
-# ASCII only (PS 5.1 decodes BOM-less .ps1 as ANSI).
+# Runs on PowerShell 7 (pwsh).
 #
 # WHY THIS EXISTS ([R-008]). The harness and an interactive Claude session do
 # NOT collide in conversation - the harness starts `claude -p` as a separate
@@ -12,7 +12,7 @@
 #
 # THE CONVENTION, in one line:
 #   Before writing anything under a server directory, run
-#     powershell -File harness\rk-lock.ps1 -ServerDir <dir> -Check
+#     pwsh -File harness\rk-lock.ps1 -ServerDir <dir> -Check
 #   and if it says HELD, read and investigate but do not write.
 #
 # Usage:

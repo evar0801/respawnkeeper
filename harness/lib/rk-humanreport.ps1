@@ -1,7 +1,7 @@
 # ============================================================
 # rk-humanreport.ps1 - turns Get-RkHighlights output into the part of the
-# daily report that a person reads. ASCII only (PS 5.1 reads a BOM-less .ps1
-# as ANSI); every visible word comes from rules\report-human.ja.json.
+# daily report that a person reads. Runs on PowerShell 7 (pwsh);
+# every visible word comes from rules\report-human.ja.json.
 #
 # WHY THIS IS A SEPARATE FILE FROM rk-highlights.ps1:
 #   counting and phrasing are different jobs and they fail differently. The

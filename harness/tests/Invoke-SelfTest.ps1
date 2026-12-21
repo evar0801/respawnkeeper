@@ -1,6 +1,6 @@
 ﻿# ============================================================
 # Invoke-SelfTest.ps1 - respawnkeeper stage 4: prove it actually fires.
-# ASCII only (PS 5.1 decodes BOM-less .ps1 as ANSI).
+# Runs on PowerShell 7 (pwsh).
 #
 # Runs against a THROWAWAY server built in the temp directory. It never reads
 # or writes fc8 or pokemoncraft, except for two read-only -CheckOnly probes at
@@ -12,8 +12,8 @@
 # restarts; the second boot succeeds BECAUSE the jar is gone. Nothing in that
 # chain is stubbed.
 #
-#   powershell -File tests\Invoke-SelfTest.ps1
-#   powershell -File tests\Invoke-SelfTest.ps1 -KeepSandbox   # leave it to poke at
+#   pwsh -File tests\Invoke-SelfTest.ps1
+#   pwsh -File tests\Invoke-SelfTest.ps1 -KeepSandbox   # leave it to poke at
 # ============================================================
 
 param(
@@ -148,19 +148,9 @@ Check 'every rule cites the crash it came from' ($noEvidence.Count -eq 0) (($noE
 
 # ---- 2. Tier1 over real crash reports --------------------------------------
 Group '2. Tier1 diagnosis over recorded crash reports'
-$expected = @(
-  @{ file = 'pkc-invalid-mod-file.txt';   rule = 'fml-invalid-mod-file';        action = 'QUARANTINE_MOD' },
-  @{ file = 'pkc-missing-dependency.txt'; rule = 'fml-missing-dependency';      action = 'HALT' },
-  @{ file = 'pkc-incompatible-mods.txt';  rule = 'fml-incompatible-mods';       action = 'HALT' },
-  @{ file = 'pkc-mixin-cascade.txt';      rule = 'fml-mixin-apply-failed';      action = 'QUARANTINE_MOD' },
-  @{ file = 'fc8-dist-client-class.txt';  rule = 'dist-client-class-on-server'; action = 'QUARANTINE_MOD' },
-  @{ file = 'fc8-config-load-failed.txt'; rule = 'config-load-failed';          action = 'RESET_CONFIG' },
-  @{ file = 'fc8-ticking-entity.txt';     rule = 'ticking-entity-npe';          action = 'HALT' },
-  @{ file = 'fc8-hang-watchdog.txt';      rule = 'server-hang-watchdog';        action = 'RESTART' },
-  @{ file = 'fc8-nosuchmethod.txt';       rule = 'nosuchmethod-mod-api-drift';  action = 'HALT' },
-  @{ file = 'fc8-own-mod-class.txt';      rule = 'missing-class-own-mod';       action = 'HALT' },
-  @{ file = 'fc8-failed-init.txt';        rule = 'failed-to-initialize-server'; action = 'HALT' }
-)
+# The table lives in fixtures\expected-rules.psd1 so Measure-JevHint.ps1 grades Jev against the same answers.
+$expected = @((Import-PowerShellDataFile -LiteralPath (Join-Path $TestsDir 'fixtures\expected-rules.psd1')).cases)
+Check 'the expected-rules table loads' ($expected.Count -eq 11) ('got ' + $expected.Count + ' cases')
 foreach ($e in $expected) {
   $fx = Join-Path $TestsDir ('fixtures\' + $e.file)
   if (-not (Test-Path $fx)) { Skip $e.file 'fixture missing'; continue }
@@ -180,6 +170,11 @@ $out = Join-Path $Sandbox 'respawnkeeper\diag-unknown.json'
 & (Join-Path $HarnessDir 'rk-diagnose.ps1') -ServerDir $Sandbox -CrashReport $blank -OutFile $out -Quiet | Out-Null
 $d = Read-RkJson -Path $out
 Check 'an unknown crash escalates instead of guessing' (($d.matched -eq $false) -and ($d.action -eq 'ESCALATE')) ('got matched=' + $d.matched + ' action=' + $d.action)
+# lib\rk-jev.ps1 is off unless the owner turned it on; off, the verdict must be
+# exactly what it was before the hint existed (tests\Invoke-JevHintTest.ps1 covers it on).
+if (($env:RK_JEV -ne '1') -and (-not (Get-RkProfile -ServerDir $Sandbox).jevHint)) {
+  Check '  and the Jev hint stays off and sends nothing' (($d.jevHint.asked -eq $false) -and ($d.jevHint.status -eq 'off')) ('got jevHint=' + ($d.jevHint | ConvertTo-Json -Compress))
+}
 
 # A resolvable target must beat an unresolvable one at equal priority, every
 # time - Sort-Object is not stable on PS 5.1, so this ordering is explicit.
@@ -345,6 +340,52 @@ try {
   if ($listener) { try { $listener.Stop() } catch {} }
 }
 
+# ---- 5b. a declared replica is not this server ([R-115]) --------------------
+# A REAL running process with the game's exact name, outside the ServerDir - the
+# shape of a Valheim copy under docs\research while the real exe is in the Steam
+# folder. The undeclared case is the control: it must still read alive, because
+# "not under this folder" alone proves nothing, and the opposite answer would open
+# the gate on a real server.
+Group '5b. a declared replica is not this server'
+$rkRealRegistry = $script:RkRegistryFile
+$fakeGame = $null
+try {
+  $q11Root    = Join-Path $Sandbox 'q11'
+  $q11Replica = Join-Path $q11Root 'replicas\one\server'
+  $q11Real    = Join-Path $q11Root 'real'
+  New-Item -ItemType Directory -Force -Path $q11Replica, $q11Real | Out-Null
+  $fakeExe = Join-Path $q11Replica 'rkfakegame.exe'
+  Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\ping.exe') -Destination $fakeExe -Force
+  $fakeGame = Start-Process -FilePath $fakeExe -ArgumentList @('-n', '60', '127.0.0.1') -WindowStyle Hidden -PassThru
+  Start-Sleep -Milliseconds 400
+  $q11Tmpl = @{ process = @{ names = @('rkfakegame') } }
+
+  $script:RkRegistryFile = Join-Path $q11Root 'servers.json'
+  $script:RkReplicaRootsCache = $null
+  Write-RkJson -Path $script:RkRegistryFile -Object ([ordered]@{ servers = @($q11Real) })
+  $own = Get-RkProcessOwnership -ServerDir $q11Real -ProcessId $fakeGame.Id -Template $q11Tmpl
+  Check 'control: an undeclared copy stays unknown, never foreign' ($own.verdict -eq 'unknown') ('verdict=' + $own.verdict)
+  $live = Get-RkServerLiveness -ServerDir $q11Real -Template $q11Tmpl
+  Check 'control: an undeclared copy still reads alive' ($live.alive) (($live.reasons) -join '; ')
+
+  Write-RkJson -Path $script:RkRegistryFile -Object ([ordered]@{ servers = @($q11Real); replicaRoots = @((Join-Path $q11Root 'replicas')) })
+  $script:RkReplicaRootsCache = $null
+  $own = Get-RkProcessOwnership -ServerDir $q11Real -ProcessId $fakeGame.Id -Template $q11Tmpl
+  Check 'a declared replica is foreign' (($own.verdict -eq 'foreign') -and ($own.how -eq 'replica-root')) ('verdict=' + $own.verdict + ' how=' + $own.how)
+  $live = Get-RkServerLiveness -ServerDir $q11Real -Template $q11Tmpl
+  Check 'a declared replica does not read alive, so the start is not refused' (-not $live.alive) (($live.reasons) -join '; ')
+  Check 'and it says what it excluded' (@($live.excluded).Count -gt 0) 'excluded is empty'
+
+  $own = Get-RkProcessOwnership -ServerDir $q11Replica -ProcessId $fakeGame.Id -Template $q11Tmpl
+  Check 'a replica supervised in its own right is still owned' ($own.verdict -eq 'owned') ('verdict=' + $own.verdict + ' how=' + $own.how)
+} catch {
+  Skip 'declared replica' $_.Exception.Message
+} finally {
+  if ($fakeGame -and (-not $fakeGame.HasExited)) { try { Stop-Process -Id $fakeGame.Id -Force -ErrorAction Stop } catch {} }
+  $script:RkRegistryFile = $rkRealRegistry
+  $script:RkReplicaRootsCache = $null
+}
+
 # ---- 6. end to end: real java, real crash, real repair, real restart -------
 Group '6. end to end (real java process)'
 if ($SkipLiveLaunch) {
@@ -467,7 +508,7 @@ Check 'template ids are unique' ((($templates | ForEach-Object { $_.id }) | Sele
 # 'ctrlc' added 2026-09-12: Request-RkStop in respawnkeeper.ps1 dispatches it to
 # Send-RkCtrlC. It used to be the hidden fallback inside Request-RkClose, which
 # is why no template could name it.
-$badStop = @($templates | Where-Object { @('stdin','script','close','ctrlc','none') -notcontains $_.stop.kind })
+$badStop = @($templates | Where-Object { @('stdin','script','close','ctrlc','telnet','none') -notcontains $_.stop.kind })
 Check 'every stop.kind is one the supervisor implements' ($badStop.Count -eq 0) (($badStop | ForEach-Object { $_.id + '=' + $_.stop.kind }) -join ', ')
 # A wildcard process name is how you kill the game somebody is playing.
 $wild = @($templates | Where-Object { @($_.process.names) -match '[\*\?]' })
@@ -512,6 +553,181 @@ if (Test-Path $ckDir) {
   Check 'the unverified corekeeper draft does NOT match a client-only folder' ($null -eq $ck) ('matched ' + $(if ($ck) { $ck.id } else { '' }))
 } else { Skip 'corekeeper draft rejection' 'Core Keeper not installed' }
 
+# ---- 6d2. one install, several configurations; a telnet console ([R-116]) ----
+Group '6d2. 7dtd shape: per-instance template, command-line identity, telnet'
+$sd7 = $null
+$fake7 = $null
+$lsn7 = $null
+try {
+  $root7 = Join-Path $Sandbox '7dtd'
+  $sd7   = Join-Path $root7 'rk\vanilla'
+  foreach ($d in @('rk\vanilla', 'rk\modded', 'server', 'config', 'logs\vanilla', 'data\vanilla\Saves')) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $root7 $d) | Out-Null
+  }
+  [System.IO.File]::WriteAllText((Join-Path $root7 'server\7DaysToDieServer.exe'), '')
+  [System.IO.File]::WriteAllText((Join-Path $root7 'config\start_vanilla.bat'), "@echo off`r`n")
+  [System.IO.File]::WriteAllText((Join-Path $root7 'config\start_modded.bat'), "@echo off`r`n")
+  $xml7 = "<ServerSettings>`r`n<!-- <property name=`"ServerPort`" value=`"11111`"/> -->`r`n" +
+          "`t<property name=`"ServerPort`"`t`tvalue=`"26977`"/>`t<!-- a note -->`r`n" +
+          "`t<property name=`"TelnetPort`" value=`"8177`"/>`r`n`t<property name=`"TelnetPassword`" value=`"`"/>`r`n</ServerSettings>`r`n"
+  [System.IO.File]::WriteAllText((Join-Path $root7 'config\serverconfig_vanilla.xml'), $xml7)
+  [System.IO.File]::WriteAllText((Join-Path $root7 'config\serverconfig_modded.xml'), $xml7.Replace('value="" ', 'value="" ').Replace('name="TelnetPassword" value=""', 'name="TelnetPassword" value="hunter2"'))
+
+  $t7 = Find-RkGame -ServerDir $sd7 -Templates (Get-RkGameTemplates -GamesDir (Join-Path $HarnessDir 'games'))
+  Check 'a thin ServerDir is recognised as 7dtd' ($t7.id -eq '7dtd') ('id=' + $t7.id)
+  Check '{leaf} became the folder name' ($t7.launch.script -eq '..\..\config\start_vanilla.bat') $t7.launch.script
+  Check 'nested and array values expand too' ((@($t7.detect.allOf) -join '|') -notmatch '\{leaf\}') (@($t7.detect.allOf) -join '|')
+  Check 'a format placeholder is left alone' ($t7.broadcast.format -eq 'say "{0}"') $t7.broadcast.format
+  $tm7 = Find-RkGame -ServerDir (Join-Path $root7 'rk\modded') -Templates (Get-RkGameTemplates -GamesDir (Join-Path $HarnessDir 'games'))
+  Check 'the other folder gets the other configuration' ($tm7.paths.logFile -eq '..\..\logs\modded\output_log_*.txt') $tm7.paths.logFile
+  $plain = @{ id = 'x'; launch = @{ script = '{leaf}.bat' } }
+  Check 'a template without perInstance is untouched' ((Expand-RkTemplateTokens -ServerDir $sd7 -Template $plain).launch.script -eq '{leaf}.bat') 'expanded anyway'
+  $tv7 = Test-RkGameTemplate -ServerDir $sd7 -Template $t7
+  Check 'the layout check passes through ..\..\' ($tv7.ok) (@($tv7.problems) -join '; ')
+
+  Check 'the port comes from the XML, not the template, and not the commented-out line' ((Get-RkServerPort -ServerDir $sd7 -Template $t7) -eq 26977) ('port=' + (Get-RkServerPort -ServerDir $sd7 -Template $t7))
+  $ep7 = Get-RkTelnetEndpoint -ServerDir $sd7 -Template $t7
+  Check 'the telnet port comes from the XML' (($ep7.port -eq 8177) -and (-not $ep7.passwordSet)) ('port=' + $ep7.port + ' pw=' + $ep7.passwordSet)
+  $epm = Get-RkTelnetEndpoint -ServerDir (Join-Path $root7 'rk\modded') -Template $tm7
+  Check 'a password is reported as set and its value is not returned' (($epm.passwordSet -eq $true) -and ((@($epm.Values) -join '|') -notmatch 'hunter2')) ($epm | Out-String)
+
+  $plan7 = Get-RkStopPlan -ServerDir $sd7 -Template $t7
+  Check 'the stop plan knows telnet' (($plan7.kind -eq 'telnet') -and ($plan7.command -eq 'shutdown') -and ($plan7.describe -match 'telnet')) $plan7.describe
+
+  # Identity is the configuration a process was started with, not its name.
+  $cfgFull = [System.IO.Path]::GetFullPath((Join-Path $sd7 $t7.process.commandLinePath))
+  $exe7 = Join-Path $root7 'server\rkfake7.exe'
+  Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\cmd.exe') -Destination $exe7 -Force
+  $own7 = @{ process = @{ names = @('rkfake7'); commandLinePath = $t7.process.commandLinePath } }
+  $fake7 = Start-Process -FilePath $exe7 -ArgumentList @('/c', ('"ping -n 30 127.0.0.1 >nul & rem -configfile=' + $cfgFull + '"')) -WindowStyle Hidden -PassThru
+  Start-Sleep -Milliseconds 500
+  $o1 = Get-RkProcessOwnership -ServerDir $sd7 -ProcessId $fake7.Id -Template $own7
+  Check 'the process started with this configuration is owned' (($o1.verdict -eq 'owned') -and ($o1.how -eq 'command-line')) ($o1.verdict + ' / ' + $o1.how + ' / ' + $o1.detail)
+  $o2 = Get-RkProcessOwnership -ServerDir (Join-Path $root7 'rk\modded') -ProcessId $fake7.Id -Template @{ process = @{ names = @('rkfake7'); commandLinePath = '..\..\config\serverconfig_modded.xml' } }
+  Check 'the same exe under another configuration is foreign' (($o2.verdict -eq 'foreign') -and ($o2.how -eq 'command-line')) ($o2.verdict + ' / ' + $o2.how)
+  $l2 = Get-RkServerLiveness -ServerDir (Join-Path $root7 'rk\modded') -Template @{ process = @{ names = @('rkfake7'); commandLinePath = '..\..\config\serverconfig_modded.xml' } }
+  Check 'and it does not make the other configuration read alive' (-not $l2.alive) (($l2.reasons) -join '; ')
+  $l1 = Get-RkServerLiveness -ServerDir $sd7 -Template $own7
+  Check 'control: the right configuration does read alive' ($l1.alive) 'not alive'
+
+  # How far back the clean-stop lines sit, measured: 360 lines after the last one.
+  $log7 = Join-Path $root7 'logs\vanilla\output_log_20260101_0000.txt'
+  $body = New-Object System.Collections.Generic.List[string]
+  [void]$body.Add('2026-01-01T00:00:00 1.000 INF Executing command ''shutdown'' by Telnet from 127.0.0.1:1')
+  [void]$body.Add('2026-01-01T00:00:00 1.001 INF [NET] ServerShutdown')
+  [void]$body.Add('2026-01-01T00:00:01 2.000 INF OnApplicationQuit')
+  for ($i = 0; $i -lt 360; $i++) { [void]$body.Add('      Peak Allocated memory 1.0 MB') }
+  [System.IO.File]::WriteAllLines($log7, $body)
+  $since7 = (Get-Date).AddMinutes(-1)
+  $tNoTail = @{ paths = $t7.paths; evidence = @{ cleanShutdown = $t7.evidence.cleanShutdown; exception = $t7.evidence.exception } }
+  $e0 = Get-RkShutdownEvidence -ServerDir $sd7 -Since $since7 -Template $tNoTail
+  Check 'control: 60 lines cannot see the shutdown of this game' ($e0.verdict -eq 'unknown') ('verdict=' + $e0.verdict)
+  $e1 = Get-RkShutdownEvidence -ServerDir $sd7 -Since $since7 -Template $t7
+  Check 'evidence.tailLines finds it' ($e1.verdict -eq 'clean') ('verdict=' + $e1.verdict)
+  [System.IO.File]::SetLastWriteTime($log7, (Get-Date).AddHours(-2))
+  $e2 = Get-RkShutdownEvidence -ServerDir $sd7 -Since $since7 -Template $t7
+  Check 'a log from before this run is not evidence about this run' ($e2.verdict -eq 'unknown') ('verdict=' + $e2.verdict)
+
+  # The connection is accepted by the OS backlog, so no second thread is needed.
+  $lsn7 = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 0)
+  $lsn7.Start()
+  $p7 = ([System.Net.IPEndPoint]$lsn7.LocalEndpoint).Port
+  $r7 = Invoke-RkTelnet -Port $p7 -Commands @('shutdown') -ReplyWaitMs 100 -NoExit
+  $srv = $lsn7.AcceptTcpClient()
+  Start-Sleep -Milliseconds 100
+  $sb7 = New-Object byte[] 256
+  $n7 = $srv.GetStream().Read($sb7, 0, 256)
+  $got = [System.Text.Encoding]::UTF8.GetString($sb7, 0, $n7)
+  $srv.Close()
+  Check 'telnet writes the line and nothing else with -NoExit' ($r7.ok -and ($got -eq "shutdown`n")) ('ok=' + $r7.ok + ' got=[' + $got + '] ' + $r7.error)
+  $r8 = Invoke-RkTelnet -Port $p7 -Commands @('say "再起動"') -ReplyWaitMs 100
+  $srv = $lsn7.AcceptTcpClient()
+  Start-Sleep -Milliseconds 100
+  $n7 = $srv.GetStream().Read($sb7, 0, 256)
+  $got = [System.Text.Encoding]::UTF8.GetString($sb7, 0, $n7)
+  $srv.Close()
+  Check 'otherwise it says exit, and writes UTF-8' ($r8.ok -and ($got -eq "say `"再起動`"`nexit`n")) ('got=[' + $got + ']')
+  $lsn7.Stop(); $lsn7 = $null
+  $r9 = Invoke-RkTelnet -Port $p7 -Commands @('shutdown') -ConnectTimeoutMs 800 -NoExit
+  Check 'nothing listening is a failure with a reason, not a throw' ((-not $r9.ok) -and $r9.error) ('ok=' + $r9.ok)
+} catch {
+  No '7dtd shape' ($_.Exception.Message + ' @' + $_.InvocationInfo.ScriptLineNumber)
+} finally {
+  if ($fake7 -and (-not $fake7.HasExited)) { try { Stop-Process -Id $fake7.Id -Force -ErrorAction Stop } catch {} }
+  if ($lsn7) { try { $lsn7.Stop() } catch {} }
+}
+
+# ---- 6d3. the copy before a restart, and what setup and autostart do ([R-117]) ----
+Group '6d3. 7dtd standing server: backup, profile defaults, autostart'
+try {
+  . (Join-Path $HarnessDir 'lib\rk-backup.ps1')
+  $rootB = Join-Path $Sandbox '7dtd-b'
+  $sdB   = Join-Path $rootB 'rk\modded'
+  foreach ($d in @('rk\modded', 'server', 'config', 'logs\modded', 'data\modded\Saves\W\S', 'data\modded\GeneratedWorlds\W')) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $rootB $d) | Out-Null
+  }
+  [System.IO.File]::WriteAllText((Join-Path $rootB 'server\7DaysToDieServer.exe'), '')
+  [System.IO.File]::WriteAllText((Join-Path $rootB 'config\start_modded.bat'), "@echo off`r`n")
+  [System.IO.File]::WriteAllText((Join-Path $rootB 'config\serverconfig_modded.xml'), "<ServerSettings>`r`n<property name=`"ServerPort`" value=`"26978`"/>`r`n<property name=`"TelnetPort`" value=`"8178`"/>`r`n<property name=`"TelnetPassword`" value=`"`"/>`r`n</ServerSettings>`r`n")
+  [System.IO.File]::WriteAllText((Join-Path $rootB 'data\modded\Saves\W\S\main.ttw'), 'world-one')
+  [System.IO.File]::WriteAllText((Join-Path $rootB 'data\modded\GeneratedWorlds\W\map.bin'), 'terrain')
+  $tB = Find-RkGame -ServerDir $sdB -Templates (Get-RkGameTemplates -GamesDir (Join-Path $HarnessDir 'games'))
+  $destB = Join-Path $sdB 'respawnkeeper\backup'
+  $plenty = { param($p) 500GB }
+
+  $b0 = Invoke-RkBackup -ServerDir $sdB -Template @{ id = 'x' } -Why 'crash'
+  Check 'a game with no backup block is left alone' ((-not $b0.done) -and $b0.skipped -and (-not (Test-Path $destB))) $b0.reason
+
+  $b1 = Invoke-RkBackup -ServerDir $sdB -Template $tB -Why 'crash' -FreeBytes $plenty
+  Check 'the save is copied' ($b1.done -and (Test-Path -LiteralPath (Join-Path $b1.path 'Saves\W\S\main.ttw'))) $b1.reason
+  Check 'the generated world goes in once, apart from the generations' (Test-Path -LiteralPath (Join-Path $destB '_once\GeneratedWorlds\W\map.bin')) 'no _once copy'
+  [System.IO.File]::WriteAllText((Join-Path $rootB 'data\modded\Saves\W\S\main.ttw'), 'world-two')
+  [System.IO.File]::WriteAllText((Join-Path $rootB 'data\modded\GeneratedWorlds\W\map.bin'), 'changed')
+  Start-Sleep -Milliseconds 1100
+  $b2 = Invoke-RkBackup -ServerDir $sdB -Template $tB -Why 'crash' -FreeBytes $plenty
+  Check 'a later copy is its own generation and the earlier one is unchanged' ($b2.done -and ($b2.path -ne $b1.path) -and ((Get-Content -LiteralPath (Join-Path $b1.path 'Saves\W\S\main.ttw')) -eq 'world-one')) 'generations collide'
+  Check 'and the once-only copy was not written again' ((Get-Content -LiteralPath (Join-Path $destB '_once\GeneratedWorlds\W\map.bin')) -eq 'terrain') 'rewritten'
+
+  $tKeep = @{ id = '7dtd'; process = $tB.process; paths = $tB.paths; backup = @{ dirs = @($tB.backup.dirs); keep = 2; minFreeGB = 0 } }
+  Start-Sleep -Milliseconds 1100
+  $b3 = Invoke-RkBackup -ServerDir $sdB -Template $tKeep -Why 'crash' -FreeBytes $plenty
+  $gens = @(Get-ChildItem -LiteralPath $destB -Directory | Where-Object { $_.Name -match '^\d{8}_' })
+  Check 'old generations are removed down to keep' (($gens.Count -eq 2) -and ($b3.pruned -eq 1) -and (-not (Test-Path -LiteralPath $b1.path))) ('generations=' + $gens.Count)
+
+  $b4 = Invoke-RkBackup -ServerDir $sdB -Template $tB -Why 'crash' -FreeBytes { param($p) 5GB }
+  Check 'below the floor it does not copy, and says so' ((-not $b4.done) -and $b4.skipped -and ($b4.reason -match 'free')) $b4.reason
+  $b5 = Invoke-RkBackup -ServerDir $sdB -Template $tB -Why 'crash' -FreeBytes { throw 'disk went away' }
+  Check 'a failure comes back as a result, never a throw' ((-not $b5.done) -and (-not $b5.skipped) -and ($b5.reason -match 'disk went away')) $b5.reason
+  $tAlive = @{ id = '7dtd'; backup = $tB.backup; process = @{ names = @('pwsh') }; paths = @{} }
+  $b6 = Invoke-RkBackup -ServerDir $sdB -Template $tAlive -Why 'crash' -FreeBytes $plenty
+  Check 'a server that reads alive is not copied' ((-not $b6.done) -and $b6.skipped -and ($b6.reason -match 'alive')) $b6.reason
+
+  $regFile = Join-Path (Split-Path -Parent $HarnessDir) 'servers.json'
+  $regBefore = $(if (Test-Path -LiteralPath $regFile) { [System.IO.File]::ReadAllText($regFile) } else { '' })
+  $setupOut = & pwsh -NoProfile -File (Join-Path $HarnessDir 'rk-setup.ps1') -ServerDir $sdB -Policy watch -NonInteractive -NoLaunch -NoRegister -Lang en 2>&1 | Out-String
+  $prB = Read-RkJson -Path (Join-Path $sdB 'respawnkeeper\profile.json')
+  Check 'setup writes what is true of the game into the profile' (($prB.restartAfterUnknownExit -eq $true) -and ($prB.enableHangWatch -eq $false) -and ($prB.enableConsoleWindow -eq $false)) ($setupOut.Substring([Math]::Max(0, $setupOut.Length - 300)))
+  Check 'a verified stop lets automatic restarts on' ($prB.autoRestart -eq $true) ('autoRestart=' + $prB.autoRestart)
+  Check 'it leaves rk-start.bat for the panel' (Test-Path -LiteralPath (Join-Path $sdB 'rk-start.bat')) 'no rk-start.bat'
+  Check '-NoRegister leaves servers.json alone' ($(if (Test-Path -LiteralPath $regFile) { [System.IO.File]::ReadAllText($regFile) } else { '' }) -ceq $regBefore) 'servers.json changed'
+
+  $autoOut = & pwsh -NoProfile -File (Join-Path $HarnessDir 'rk-autostart.ps1') -ServerDir $sdB 2>&1 | Out-String
+  Check 'autostart shows its plan without registering' (($LASTEXITCODE -eq 0) -and ($autoOut -match 'conhost\.exe --headless') -and ($autoOut -match 'not registered')) $autoOut
+  # Never -Install against the shipped templates: 7dtd is verified, so that would
+  # register a real logon task pointing at this sandbox. This copy puts stop back.
+  $gamesB = Join-Path $rootB 'games'
+  New-Item -ItemType Directory -Force -Path $gamesB | Out-Null
+  Copy-Item -Path (Join-Path $HarnessDir 'games\*.psd1') -Destination $gamesB
+  $t7B = Join-Path $gamesB '7dtd.psd1'
+  [System.IO.File]::WriteAllText($t7B, ([System.IO.File]::ReadAllText($t7B) -replace 'stop = \$true \}', 'stop = $false }'))
+  & pwsh -NoProfile -File (Join-Path $HarnessDir 'rk-autostart.ps1') -ServerDir $sdB -GamesDir $gamesB -Install 2>&1 | Out-Null
+  $autoExit = $LASTEXITCODE
+  if ($autoExit -eq 0) { & pwsh -NoProfile -File (Join-Path $HarnessDir 'rk-autostart.ps1') -ServerDir $sdB -GamesDir $gamesB -Remove 2>&1 | Out-Null }
+  Check 'autostart refuses a game whose stop is unverified' (($autoExit -eq 3) -and (-not (Get-ScheduledTask -TaskName 'respawnkeeper-autostart-7dtd' -ErrorAction SilentlyContinue))) ('exit=' + $autoExit)
+} catch {
+  No '7dtd standing server' ($_.Exception.Message + ' @' + $_.InvocationInfo.ScriptLineNumber)
+}
+
 # ---- 6e. daily log scan -----------------------------------------------------
 Group '6e. daily log scan'
 $scanOut = Join-Path $Sandbox 'respawnkeeper\reports\selftest.md'
@@ -529,9 +745,8 @@ Set-Content -LiteralPath (Join-Path $Sandbox 'logs\latest.log') -Value $fake -En
 $rep = ''
 if (Test-Path $scanOut) { $rep = Get-Content -LiteralPath $scanOut -Raw -Encoding UTF8 }
 Check 'the scan writes a report' ($rep.Length -gt 0) ''
-# Asserted on the ASCII part of the heading on purpose: this file is a .ps1, and
-# PS 5.1 reads a BOM-less .ps1 as ANSI - a Japanese literal here would be
-# mojibake and the comparison would silently never match.
+# Asserted on the ASCII part of the heading: the Japanese half is wording from
+# the .ja.json and may change without this check meaning anything else.
 Check 'the two identical lag lines collapse into one signature of 2' ($rep -match '###\s*2\D*The server is falling behind') ''
 Check 'a chronic pattern is promoted to the top section' ($rep -match 'cant-keep-up') ''
 Check 'a known-benign pattern is folded away' ($rep -match 'Ignoring unknown attribute|attribute id') ''
@@ -729,7 +944,7 @@ Check '  and a restart request is refused on it' ($r.ok -eq $false) ('reason=' +
 # (e) a PowerShell whose command line names respawnkeeper.ps1 - the shape of a
 #     real supervisor, without starting one. It sleeps; the name on its command
 #     line is what Get-RkSupervisor reads.
-$dummy = Start-Process -FilePath (Get-Command powershell).Source `
+$dummy = Start-Process -FilePath (Get-Command pwsh).Source `
            -ArgumentList @('-NoProfile', '-Command', 'Start-Sleep 40', '#', 'respawnkeeper.ps1') `
            -WindowStyle Hidden -PassThru
 try {
@@ -833,7 +1048,7 @@ Check 'pid 0 (the Idle process) is not a window' (-not $p0.ok) $p0.reason
 # (i) the shape of a real console window, without opening one. The command line
 #     carries -ServerDir because rk-console.ps1's always does, and because that
 #     is now half of the identity - see (l).
-$dummyW = Start-Process -FilePath (Get-Command powershell).Source `
+$dummyW = Start-Process -FilePath (Get-Command pwsh).Source `
             -ArgumentList @('-NoProfile', '-Command', 'Start-Sleep 40', '#', 'ui\rk-console.ps1', '-ServerDir', ('"' + $winDir + '"')) `
             -WindowStyle Hidden -PassThru
 try {
@@ -892,7 +1107,7 @@ Check '  and the reason it gives is not a regex' ($loose.reason -notmatch '\\\.'
 #     window that is still open would let that second window, on closing,
 #     release a claim it never owned - which is how Eva's open panel lost its
 #     registration on 2026-09-13.
-$dummyS = Start-Process -FilePath (Get-Command powershell).Source `
+$dummyS = Start-Process -FilePath (Get-Command pwsh).Source `
             -ArgumentList @('-NoProfile', '-Command', 'Start-Sleep 40', '#', 'ui\rk-console.ps1') `
             -WindowStyle Hidden -PassThru
 try {
@@ -1274,8 +1489,8 @@ Check 'the facts of this process are read once (CIM) and remembered' `
       ('cmdKnown=' + $f1.cmdKnown + ' cmd=' + ([string]$f1.commandLine).Substring(0, [Math]::Min(60, ([string]$f1.commandLine).Length)))
 Check '  and the second ask is a lookup, not a query (was 278-574 ms every time)' `
       ($fMs2 -lt 60) ('cold ' + $fMs1 + ' ms, warm ' + $fMs2 + ' ms')
-Check '  and the executable path was actually read (a powershell.exe, not an empty string)' `
-      ([string]$f1.exePath -match '(?i)powershell\.exe$') ('exe=' + $f1.exePath)
+Check '  and the executable path was actually read (a pwsh.exe, not an empty string)' `
+      ([string]$f1.exePath -match '(?i)pwsh\.exe$') ('exe=' + $f1.exePath)
 $factsFile = Get-RkProcFactsFile
 $startKey = ([string]$PID + '@' + (Get-Process -Id $PID).StartTime.Ticks.ToString())
 $onDisk = Read-RkJson -Path $factsFile
@@ -1364,7 +1579,7 @@ $first = @(Get-RkKnownServers -NoSweep)
 $swN.Stop()
 Check 'the first read (-NoSweep) answers from the registry alone' `
       ((@($first) -contains $Sandbox) -and ($script:SweepDone -eq $false)) ('listed=' + $first.Count + ' sweepDone=' + $script:SweepDone + ' ' + [int]$swN.Elapsed.TotalMilliseconds + ' ms')
-Check '  and in well under the walk time' ([int]$swN.Elapsed.TotalMilliseconds -lt 200) ([int]$swN.Elapsed.TotalMilliseconds.ToString() + ' ms')
+Check '  and in well under the walk time' ([int]$swN.Elapsed.TotalMilliseconds -lt 200) ([string][int]$swN.Elapsed.TotalMilliseconds + ' ms')
 $script:PanelRegistryFile = $RealRegistry2
 $script:SweepDone = $false; $script:SweepAt = $null; $script:SweepFound = @()
 
@@ -1411,7 +1626,7 @@ $swS.Stop()
 Check 'the warm-up rasterises every (frame x colour) once and then nothing' `
       (($made -gt 0) -and ($made2 -eq 0)) ('first ' + $made + ', second ' + $made2)
 Check '  and a second process finds it a directory listing, not 67 decodes' `
-      (([int]$swS.Elapsed.TotalMilliseconds -lt 100) -and ($st4.Cache.Count -eq 0)) ([int]$swS.Elapsed.TotalMilliseconds.ToString() + ' ms, bitmaps retained ' + $st4.Cache.Count)
+      (([int]$swS.Elapsed.TotalMilliseconds -lt 100) -and ($st4.Cache.Count -eq 0)) ([string][int]$swS.Elapsed.TotalMilliseconds + ' ms, bitmaps retained ' + $st4.Cache.Count)
 $stale = @(Get-ChildItem -LiteralPath (Join-Path $stgDir '.cache') -Filter ('rail-bg~*~' + $L1.Sprite.Hash + '~*') -ErrorAction SilentlyContinue)
 Check '  and the PNGs of the art that was edited away have been pruned' ($stale.Count -eq 0) ('stale files for the old hash: ' + $stale.Count)
 
@@ -1438,7 +1653,7 @@ $swC = [System.Diagnostics.Stopwatch]::StartNew()
 Close-RkGather -Gather $g2
 $swC.Stop()
 Check '  and closing while a read is stuck inside a sleep returns at once (Dispose waited 28 s)' `
-      ([int]$swC.Elapsed.TotalMilliseconds -lt 500) ([int]$swC.Elapsed.TotalMilliseconds.ToString() + ' ms')
+      ([int]$swC.Elapsed.TotalMilliseconds -lt 500) ([string][int]$swC.Elapsed.TotalMilliseconds + ' ms')
 Close-RkGather -Gather $g
 
 # (g) the small ones ---------------------------------------------------------
@@ -1460,9 +1675,9 @@ Check '  and both button rows wrap instead of clipping at the card edge' (([rege
 $dv = Join-Path $stgDir 'art\derive.rkspr'
 Copy-Item -LiteralPath (Join-Path $HarnessDir 'ui\stage\art\belka-rail.rkspr') -Destination $dv -Force
 $derive = Join-Path $HarnessDir 'ui\stage\rk-derive.ps1'
-& powershell -NoProfile -ExecutionPolicy Bypass -File $derive -File $dv -Base 'idle.0' -Name 'x.0' -Map '*=+' -Force | Out-Null
+& pwsh -NoProfile -ExecutionPolicy Bypass -File $derive -File $dv -Base 'idle.0' -Name 'x.0' -Map '*=+' -Force | Out-Null
 $n1 = @([System.IO.File]::ReadAllLines($dv)).Count
-& powershell -NoProfile -ExecutionPolicy Bypass -File $derive -File $dv -Base 'idle.0' -Name 'x.0' -Map '*=+' -Force | Out-Null
+& pwsh -NoProfile -ExecutionPolicy Bypass -File $derive -File $dv -Base 'idle.0' -Name 'x.0' -Map '*=+' -Force | Out-Null
 $n2 = @([System.IO.File]::ReadAllLines($dv)).Count
 Check 'rk-derive run twice on the same frame leaves the file the same length' ($n1 -eq $n2) ('lines ' + $n1 + ' -> ' + $n2)
 
@@ -1475,14 +1690,14 @@ foreach ($item in @(Get-ChildItem -LiteralPath $Sandbox -Force | Where-Object { 
 $setup = Join-Path $HarnessDir 'rk-setup.ps1'
 $w9ok = $false; $w9why = ''
 try {
-  & powershell -NoProfile -ExecutionPolicy Bypass -File $setup -ServerDir $setupDir -Policy manual -NonInteractive -NoLaunch -NoRegister 2>&1 | Out-Null
+  & pwsh -NoProfile -ExecutionPolicy Bypass -File $setup -ServerDir $setupDir -Policy manual -NonInteractive -NoLaunch -NoRegister 2>&1 | Out-Null
   $pf = Join-Path $setupDir 'respawnkeeper\profile.json'
   if (Test-Path -LiteralPath $pf) {
     $rel = Get-RkRelabeledProfileText -Raw ([System.IO.File]::ReadAllText($pf)) -Label 'named by hand'
     [System.IO.File]::WriteAllText($pf, $rel.text, (New-Object System.Text.UTF8Encoding($false)))
     # the interactive path: answer "y" to "Overwrite it?"
     $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = 'powershell.exe'
+    $psi.FileName = 'pwsh.exe'
     $psi.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $setup + '" -ServerDir "' + $setupDir + '" -Policy manual -NoLaunch -NoRegister'
     $psi.UseShellExecute = $false; $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.CreateNoWindow = $true
     $p = [System.Diagnostics.Process]::Start($psi)
@@ -1646,7 +1861,7 @@ $r = Get-RkServerReadiness -ServerDir $rdyDir -Template $rdyTpl -Since (Get-Date
 Check 'readiness: no ready line long after the start is "unknown", not "starting"' ($r.verdict -eq 'unknown') ('verdict=' + $r.verdict)
 
 # The two templates that claim a measured ready line must match a real log.
-$vhLogs = @(Get-ChildItem -Path (Join-Path (Get-RkRealServer '*\Servers\valheim') 'logs\everheim_*.log') -File -ErrorAction SilentlyContinue)
+$vhLogs = @(Get-ChildItem -Path (Join-Path ([string](Get-RkRealServer '*\Servers\valheim') + '\') 'logs\everheim_*.log') -File -ErrorAction SilentlyContinue)
 if (@($vhLogs).Count -eq 0) {
   Skip 'valheim evidence.ready matches a real log' 'no everheim_*.log on this machine'
 } else {
@@ -1851,7 +2066,7 @@ Group '16. what actually happened on the server (the highlights reader)'
 # EVERY CONCATENATED ELEMENT IS PARENTHESISED. Inside an array literal the
 # comma binds TIGHTER than +, so 'a' + $x + 'b' as an element is evaluated as
 # (array) + $x + (array) and ONE line becomes THREE. Written up this morning in
-# the project notes (powershell51-gotchas) section 5 - and walked into again this
+# knowledge/失敗と教訓/この実装で踏んだPowerShell_5.1の罠4件.md section 5 - and walked into again this
 # afternoon, which is why the note exists.
 $hlLines = @(
   '[14:00:01] [Server thread/INFO] [minecraft/MinecraftServer]: alice joined the game',
@@ -2259,6 +2474,89 @@ if (-not $pyExe) {
     $trim = [System.IO.Path]::ChangeExtension($cutPng, $null) + '_trim.png'
     $trimOk = Test-Path -LiteralPath ($cutPng -replace '\.png$', '_trim.png') -PathType Leaf
     Check '  and a trimmed copy is written for the sprite importer' $trimOk 'no _trim.png'
+  }
+}
+
+
+# ---- a ChatGPT picture is pasted back only where it changed ------------------
+Group '20. bringing a ChatGPT picture back onto the original (rk-gpt.py)'
+
+# ChatGPT redraws the WHOLE picture at its own size and drifts the colours, so
+# its output is only ever a source for the region that changed. What has to
+# hold: nothing outside that region moves by a single byte (the hand-painted
+# eye layer sits on fixed pixels of the face), and a transparent part lands
+# where the body image says it belongs. [R-120]
+if (-not $pyExe) {
+  Skip 'gpt: the image steps' 'python is not on PATH'
+} else {
+  $gDir = Join-Path $Sandbox 'gpt'
+  foreach ($d in '1_orig', '3_out', '4_gpt') { New-Item -ItemType Directory -Force -Path (Join-Path $gDir $d) | Out-Null }
+  $gen = Join-Path $gDir 'gen.py'
+  # A 448x576 original (7:9 like the real one) built the way the real art is -
+  # flat fills with dark outlines, not noise: resampling noise on a random
+  # texture survives the clean-up and says nothing about a drawing. A "ChatGPT"
+  # body at 512x768 (fit-height, centre-cropped, shifted 9,-6, colour +6,
+  # noise, one ellipse repainted) and a transparent part of that ellipse.
+  @'
+import sys, numpy as np
+from PIL import Image, ImageFilter, ImageDraw
+d = sys.argv[1]
+rng = np.random.default_rng(7)
+W, H = 448, 576
+base = Image.new('RGB', (W, H), (240, 140, 60)); dr = ImageDraw.Draw(base)
+for i in range(40):
+    x, y = int(rng.integers(0, W - 60)), int(rng.integers(0, H - 60))
+    w, h = int(rng.integers(30, 140)), int(rng.integers(30, 140))
+    col = tuple(int(v) for v in rng.integers(0, 256, 3))
+    (dr.ellipse if i % 2 else dr.rectangle)((x, y, x + w, y + h), fill=col, outline=(20, 20, 20), width=3)
+base.save(d + '/1_orig/1_x.png')
+m = Image.new('L', base.size, 0); ImageDraw.Draw(m).ellipse((260, 200, 380, 340), fill=255)
+m.save(d + '/truth.png')
+ed = base.copy(); ed.paste((235, 235, 235), (0, 0), m)
+a = np.asarray(ed, dtype=np.int16) + 6 + rng.integers(-4, 5, (H, W, 3))
+ed = Image.fromarray(a.clip(0, 255).astype(np.uint8))
+def frame(im, mode):
+    s = 768 / H; r = im.resize((round(W * s), 768), Image.LANCZOS)
+    c = Image.new(mode, (512, 768), (0, 0, 0, 0) if mode == 'RGBA' else (128, 128, 128))
+    c.paste(r, ((512 - r.size[0]) // 2 + 9, -6)); return c
+frame(ed, 'RGB').save(d + '/4_gpt/body.png')
+p = base.convert('RGBA'); p.putalpha(m); frame(p, 'RGBA').save(d + '/4_gpt/arm.png')
+'@ | Set-Content -LiteralPath $gen -Encoding utf8
+  & python $gen $gDir | Out-Null
+  $rkGpt = Join-Path $HarnessDir 'ui\stage\rk-gpt.py'
+  $env:PYTHONIOENCODING = 'utf-8'
+  $runOut = (& python $rkGpt 'run' $gDir 2>&1) -join "`n"
+  $runOk = ($LASTEXITCODE -eq 0)
+  Check 'gpt: run finishes' $runOk ('exit=' + $LASTEXITCODE + ' ' + $runOut)
+
+  if ($runOk) {
+    $score = Join-Path $gDir 'score.py'
+    @'
+import sys, glob, numpy as np
+from PIL import Image, ImageFilter
+d = sys.argv[1]
+base = np.asarray(Image.open(d + '/1_orig/1_x.png').convert('RGB'), dtype=np.int16)
+t = Image.open(d + '/truth.png'); truth = np.asarray(t) > 0
+far = ~(np.asarray(t.filter(ImageFilter.MaxFilter(61))) > 0)
+bp = [p for p in glob.glob(d + '/3_out/ChatGPT_body_*.png') if '確認' not in p][0]
+body = np.asarray(Image.open(bp).convert('RGB'), dtype=np.int16)
+changed_far = int((np.abs(body - base).max(axis=2)[far] > 0).sum())
+replaced = float((np.abs(body - base).max(axis=2)[truth] > 20).mean())
+part = np.asarray(Image.open([p for p in glob.glob(d + '/3_out/ChatGPT_arm_*.png') if 'trim' not in p][0]).split()[3]) > 0
+iou = float((part & truth).sum() / max(1, (part | truth).sum()))
+print('%d %.3f %.3f' % (changed_far, replaced, iou))
+'@ | Set-Content -LiteralPath $score -Encoding utf8
+    $sc = ((& python $score $gDir) -join '').Trim() -split ' '
+    Check '  and nothing far from the change moved by a single byte' ($sc[0] -eq '0') ('changed pixels outside=' + $sc[0])
+    Check '  and the repainted area was taken from ChatGPT' ([double]$sc[1] -ge 0.8) ('share replaced=' + $sc[1])
+    Check '  and the part lands where the body placement says (IoU >= 0.95)' ([double]$sc[2] -ge 0.95) ('IoU=' + $sc[2])
+    # Judged on the files, not on the printed line: a child's Japanese is
+    # decoded with the console code page, and a redirected run has no console.
+    $outDir = Join-Path $gDir '3_out'
+    $before = @(Get-ChildItem -LiteralPath $outDir | ForEach-Object { $_.Name + '@' + $_.LastWriteTimeUtc.Ticks }) -join '|'
+    & python $rkGpt 'run' $gDir 2>&1 | Out-Null
+    $after = @(Get-ChildItem -LiteralPath $outDir | ForEach-Object { $_.Name + '@' + $_.LastWriteTimeUtc.Ticks }) -join '|'
+    Check '  and a second press writes nothing (already brought in)' ($before -eq $after) 'files changed on the second run'
   }
 }
 

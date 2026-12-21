@@ -1,6 +1,6 @@
 # ============================================================
-# rk-sprite.ps1 - text pixel maps -> BitmapSource. ASCII only (PS 5.1 decodes a
-# BOM-less .ps1 as ANSI).
+# rk-sprite.ps1 - text pixel maps -> BitmapSource. Runs on PowerShell 7
+# (pwsh).
 #
 # WHY A TEXT FORMAT AND NOT A PNG. Every other visual decision in this window is
 # reviewable in a diff and recolourable by the theme; a binary sprite would be

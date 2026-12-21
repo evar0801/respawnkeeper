@@ -1,7 +1,7 @@
 ﻿# ============================================================
 # respawnkeeper.ps1 - crash detect -> diagnose on the FIRST crash -> repair
 #                     while stopped -> restart, or HALT.
-# ASCII only (PS 5.1 decodes BOM-less .ps1 as ANSI; non-ASCII breaks the parser).
+# Runs on PowerShell 7 (pwsh).
 # Docs: README.md (Japanese). Decisions: ..\DECISIONS.md (R-nnn).
 #
 # Serves BOTH servers: fc8 (Forge 1.20.1 / Java 17) and pokemoncraft
@@ -49,7 +49,11 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
+# PowerShell 7 draws a progress bar for a slow Remove-Item. Nobody reads one
+# here, and when this process has no usable console it throws ([R-112]).
+$ProgressPreference = 'SilentlyContinue'
 . (Join-Path $PSScriptRoot 'lib\rk-common.ps1')
+. (Join-Path $PSScriptRoot 'lib\rk-backup.ps1')
 
 $HarnessDir = $PSScriptRoot
 $ServerDir  = Resolve-RkServerDir -Path $ServerDir -GamesDir $GamesDir
@@ -186,7 +190,7 @@ $MaintenanceForcedWarnSec  = 60
 # named here. The KEY ITSELF is never stored in a profile or read by this
 # harness - only the NAME of the variable is.
 $ModelBackend  = 'subscription'
-$ModelName     = 'claude-opus-5'
+$ModelName     = 'claude-opus-5-6'
 $ModelApiKeyEnv = 'ANTHROPIC_API_KEY'
 
 $ConfigFile = Join-Path $HarnessDir 'respawnkeeper.config.ps1'
@@ -268,6 +272,7 @@ if (-not $ServerLabel) { $ServerLabel = Split-Path -Leaf $ServerDir }
 $Game = $null
 if ($SrvProfile -and $SrvProfile.game) {
   $Game = @(Get-RkGameTemplates -GamesDir $GamesDir | Where-Object { $_.id -eq $SrvProfile.game })[0]
+  if ($Game) { $Game = Expand-RkTemplateTokens -ServerDir $ServerDir -Template $Game }
 }
 if (-not $Game) { $Game = Find-RkGame -ServerDir $ServerDir -Templates (Get-RkGameTemplates -GamesDir $GamesDir) }
 
@@ -327,13 +332,7 @@ function Get-RkNextMaintenance {
   return $today
 }
 
-# $script:RkConsoleLost is set by Restore-RkConsole when the supervisor could not
-# get a console back after a Ctrl+C stop. Write-Host into a destroyed console
-# throws; the log FILE is the record that matters, so the echo half is dropped
-# instead of being allowed to take the supervisor down. Nothing is lost from
-# watchdog.log - only from a window that is no longer there to read.
-$script:RkConsoleLost = $false
-function Log([string]$m) { Write-RkLog -StateDir $StateDir -Message $m -Quiet:$script:RkConsoleLost }
+function Log([string]$m) { Write-RkLog -StateDir $StateDir -Message $m }
 
 # A toast is one-way: nothing in this harness ever reads one back, and every
 # state it announces is also written to STATUS.txt / state.json / watchdog.log.
@@ -383,6 +382,12 @@ $script:State = [ordered]@{
   lastCrash      = ''
   lastMaintenance = ''
   lastVerdict    = ''
+  # What a panel shows without reading the log ([R-117]): why it stands as it does,
+  # whether a fall would be picked up, and the last time one was.
+  detail         = ''
+  autoRestart    = $false
+  lastRecovery   = $null
+  lastBackup     = $null
 }
 
 function Save-State { $script:State.updated = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'); Write-RkJson -Path $StateFile -Object $script:State }
@@ -390,6 +395,8 @@ function Save-State { $script:State.updated = (Get-Date -Format 'yyyy-MM-dd HH:m
 function Commit([string]$stateName, [string]$detail, [string]$intent) {
   if ($intent) { $script:State.intent = $intent }
   $script:State.state = $stateName
+  $script:State.detail = $detail
+  $script:State.autoRestart = [bool]$AutoRestartEnabled
   Save-State
   try { $host.UI.RawUI.WindowTitle = ("respawnkeeper [" + $stateName + "] " + $ServerLabel) } catch {}
   # STATUS.txt is the file a person actually opens. If escalation is armed but
@@ -510,9 +517,17 @@ if ($prev -and $prev.pid) {
   $proof = @{ ok = $false }
   try { $proof = Test-RkPidRunsScript -Id ([int]$prev.pid) -ScriptPattern 'respawnkeeper\.ps1' -What 'harness.lock' } catch { $proof = @{ ok = $true } }
   if ($proof.ok) {
-    Write-Host ("[respawnkeeper] ABORT: another respawnkeeper is already watching this server (pid " + $prev.pid + ").")
+    # Into watchdog.log, not only onto the screen: a launcher that starts us
+    # minimised and then waits for the server (server_ctl's start right after
+    # a stop, while the old supervisor was still tidying up) saw NOTHING - no
+    # log line, no STATUS change - and waited out its whole timeout ([R-110]).
+    # STATUS.txt is left alone: it belongs to the supervisor that is running.
+    Log ("ABORT: another respawnkeeper is already watching this server (pid " + $prev.pid + "). This one exits without touching the server.")
     exit 1
   }
+  # The previous run never reached its own cleanup, which removes this file.
+  # Say so: a supervisor that vanishes otherwise leaves no trace at all ([R-112]).
+  Log ("note: the previous respawnkeeper (pid " + $prev.pid + ", since " + $prev.since + ") ended without finishing; its harness.lock was still here.")
 }
 Write-RkJson -Path $HarnessLock -Object ([ordered]@{ pid = $PID; since = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'); serverDir = $ServerDir })
 
@@ -520,6 +535,8 @@ Write-RkJson -Path $HarnessLock -Object ([ordered]@{ pid = $PID; since = (Get-Da
 # mid-escalation does not hand a crash-looping server a fresh set of lives.
 $prevState = Read-RkJson -Path $StateFile
 if ($prevState) {
+  if ($prevState.lastRecovery) { $script:State.lastRecovery = $prevState.lastRecovery }
+  if ($prevState.lastBackup)   { $script:State.lastBackup   = $prevState.lastBackup }
   if ($prevState.intent -eq 'HALTED') {
     Log 'Reconcile: previous run ended HALTED; a human relaunched us => counters reset.'
   } else {
@@ -609,7 +626,7 @@ $legacy = Get-RkLegacyWatchdog -ServerDir $ServerDir
 if ($legacy.taskArmed) {
   Log ('ABORT: this server still has the legacy fc8 watchdog installed AND its scheduled task "' + $legacy.taskName + '" is armed.')
   Log ('  legacy supervisor : ' + $legacy.script)
-  Log ('  disarm it first   : powershell -File "' + $legacy.uninstall + '"')
+  Log ('  disarm it first   : pwsh -File "' + $legacy.uninstall + '"')
   Log ('  (or run: Disable-ScheduledTask -TaskName "' + $legacy.taskName + '")')
   Commit 'ABORTED' ("The legacy fc8 watchdog heartbeat task '" + $legacy.taskName + "' is still armed. Two supervisors would fight over this server. Disarm it, then start respawnkeeper.") 'STOPPED_BY_USER'
   exit 1
@@ -776,9 +793,9 @@ function Start-RkConsoleWindow {
       Log ('console window: skipped (not found: ' + $consoleScript + ').')
       return
     }
-    $psCmd = Get-Command powershell -ErrorAction SilentlyContinue
+    $psCmd = Get-Command pwsh -ErrorAction SilentlyContinue
     if (-not $psCmd) {
-      Log 'console window: skipped (powershell.exe not found on PATH).'
+      Log 'console window: skipped (pwsh.exe not found on PATH).'
       return
     }
     # NOT Start-Process -WindowStyle Hidden. That is a REQUEST: PowerShell sets
@@ -874,46 +891,8 @@ function Initialize-RkConsoleApi {
   # reported a failure that had nothing to do with the server.
   if ('Rk.Console' -as [type]) { return }
   Add-Type -Namespace 'Rk' -Name 'Console' -MemberDefinition @'
-[DllImport("kernel32.dll", SetLastError=true)] public static extern bool AttachConsole(uint dwProcessId);
-[DllImport("kernel32.dll", SetLastError=true)] public static extern bool FreeConsole();
 [DllImport("kernel32.dll", SetLastError=true)] public static extern bool SetConsoleCtrlHandler(IntPtr handler, bool add);
-[DllImport("kernel32.dll", SetLastError=true)] public static extern bool GenerateConsoleCtrlEvent(uint dwCtrlEvent, uint dwProcessGroupId);
 '@ -ErrorAction Stop | Out-Null
-}
-
-function Restore-RkConsole {
-  # Put this process back on a console after Send-RkCtrlC detached it.
-  #
-  # FreeConsole() is unavoidable in the Ctrl+C path: a process can be attached to
-  # exactly one console, so the supervisor has to leave its own before it can
-  # attach to the child's. What was missing until 2026-09-12 is the way back. The
-  # old code called FreeConsole and simply never re-attached, so from the first
-  # stop request onwards the supervisor had no console at all - the live tee of
-  # the server's output in Invoke-ServerRun and the echo half of every log line
-  # went nowhere. The window fell silent and stayed silent, which reads exactly
-  # like a hung supervisor. watchdog.log was fine the whole time, so nothing in
-  # the evidence said what had happened.
-  #
-  # ATTACH_PARENT_PROCESS (0xFFFFFFFF) is the only way back, and it works only
-  # when the supervisor was started FROM a console that something else still
-  # owns - a cmd window, rk-start.bat. If the supervisor owned its console alone,
-  # FreeConsole destroyed it and Windows has no call that brings one back.
-  # There is no third option, so the failure is RECORDED instead of hidden.
-  # Returns $true if a console is attached again.
-  $ok = $false
-  try { $ok = [Rk.Console]::AttachConsole([uint32]::MaxValue) } catch { $ok = $false }
-  if ($ok) {
-    $script:RkConsoleLost = $false
-    Log 'console: re-attached to the parent console after the Ctrl+C; live output continues.'
-    return $true
-  }
-  # Deliberately file-only (-Quiet): Write-Host into a console that no longer
-  # exists is what would throw here, and this is the line explaining why.
-  $script:RkConsoleLost = $true
-  Write-RkLog -StateDir $StateDir -Quiet -Message ('console: could NOT re-attach after the Ctrl+C (AttachConsole(ATTACH_PARENT_PROCESS) failed). ' +
-    'This supervisor has no console for the rest of its life, so nothing more will appear in the window - every line still goes to watchdog.log. ' +
-    'This is a known limit of the Ctrl+C mechanism on Windows, NOT a hang and NOT a sign the server is in trouble.')
-  return $false
 }
 
 function Send-RkCtrlC {
@@ -955,32 +934,41 @@ function Send-RkCtrlC {
     Log ('Ctrl+C stop is unavailable: could not load the console API: ' + $_.Exception.Message)
     return $false
   }
-  $sent       = $false
-  $deafened   = $false   # did SetConsoleCtrlHandler(NULL, TRUE) take effect?
+  $sent     = $false
+  $deafened = $false   # did SetConsoleCtrlHandler(NULL, TRUE) take effect?
   try {
-    [void][Rk.Console]::FreeConsole()
-    if (-not [Rk.Console]::AttachConsole([uint32]$Proc.Id)) {
-      Log ('Ctrl+C stop: could not attach to the console of pid ' + $Proc.Id + ' - no signal was sent. (A process with no console of its own cannot be signalled this way.)')
-      return $false
-    }
+    # The console is shared, so this process gets the Ctrl+C too and has to be
+    # deaf to it. The sending itself is rk-ctrlc.ps1's job: whoever sends has to
+    # give up its own console, and this process must keep one ([R-112]).
     [void][Rk.Console]::SetConsoleCtrlHandler([IntPtr]::Zero, $true)
     $deafened = $true
-    $sent = [Rk.Console]::GenerateConsoleCtrlEvent(0, 0)   # 0 = CTRL_C_EVENT
-    Start-Sleep -Milliseconds 500
-    [void][Rk.Console]::FreeConsole()
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = (Get-Command pwsh).Source
+    $psi.Arguments = ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + (Join-Path $HarnessDir 'rk-ctrlc.ps1') + '" -TargetPid ' + $Proc.Id)
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $p = [System.Diagnostics.Process]::Start($psi)
+    if (-not $p.WaitForExit(30000)) {
+      try { $p.Kill() } catch {}
+      Log 'Ctrl+C attempt failed: rk-ctrlc.ps1 did not finish within 30s - no signal can be assumed.'
+      return $false
+    }
+    switch ($p.ExitCode) {
+      0       { $sent = $true }
+      2       { Log ('Ctrl+C stop: could not attach to the console of pid ' + $Proc.Id + ' - no signal was sent. (A process with no console of its own cannot receive one.)') }
+      default { Log ('Ctrl+C attempt failed: rk-ctrlc.ps1 exited with ' + $p.ExitCode + '.') }
+    }
   } catch {
     Log ('Ctrl+C attempt failed: ' + $_.Exception.Message)
     $sent = $false
   } finally {
-    # Both of these run on the success path, the early-return path and the throw
-    # path alike, because both undo something that has ALREADY happened.
-    #   - the ignore flag is process-wide and permanent until cleared; leaving it
-    #     set would make this supervisor deaf to the operator's own Ctrl+C for
-    #     the rest of its life.
-    #   - FreeConsole has already detached us whether or not the rest worked, so
-    #     skipping the re-attach is exactly what leaves the window dead.
-    if ($deafened) { try { [void][Rk.Console]::SetConsoleCtrlHandler([IntPtr]::Zero, $false) } catch {} }
-    [void](Restore-RkConsole)
+    # The ignore flag is process-wide and permanent until cleared; leaving it set
+    # would make this supervisor deaf to the operator's own Ctrl+C for the rest
+    # of its life. The wait is so the signal lands while it is still set.
+    if ($deafened) {
+      Start-Sleep -Milliseconds 500
+      try { [void][Rk.Console]::SetConsoleCtrlHandler([IntPtr]::Zero, $false) } catch {}
+    }
   }
   return [bool]$sent
 }
@@ -1056,6 +1044,22 @@ function Get-RkOwnedGameProcess {
   return @($out)
 }
 
+function Send-RkTelnetLine {
+  # One line to this server's local telnet console. Returns $true if it was
+  # written. Never reports the password and never logs in: a console with one set
+  # is not the shape this code was measured against, so it says so and stands
+  # down, which leaves the server running for a person to look at.
+  param([Parameter(Mandatory)][string]$Line, [switch]$NoExit)
+  $ep = Get-RkTelnetEndpoint -ServerDir $ServerDir -Template $Game
+  if ($ep.passwordSet) {
+    Log 'telnet: TelnetPassword is set, and respawnkeeper only speaks to a console with no password (127.0.0.1). Not sending.'
+    return $false
+  }
+  $r = Invoke-RkTelnet -Port $ep.port -Commands @($Line) -NoExit:$NoExit
+  if (-not $r.ok) { Log ('telnet: could not send: ' + $r.error) }
+  return [bool]$r.ok
+}
+
 function Request-RkStop {
   # Dispatches on the game's stop plan. Returns $true if a stop was REQUESTED
   # (not that it succeeded - the caller waits and decides).
@@ -1068,12 +1072,13 @@ function Request-RkStop {
     # 'close' on purpose - see Send-RkCtrlC for why sharing one kind between
     # them hid which of the two was actually running.
     'ctrlc'  { return (Send-RkCtrlC -Proc $Proc) }
+    'telnet' { return (Send-RkTelnetLine -Line $StopPlan.command -NoExit) }
     'script' {
       # The game's own stop script. For Palworld that script does REST
       # announce -> save -> shutdown and reads the admin password itself, so
       # respawnkeeper never sees the credential at all.
       try {
-        $p = Start-Process -FilePath (Get-Command powershell).Source `
+        $p = Start-Process -FilePath (Get-Command pwsh).Source `
              -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $StopPlan.script + '"')) `
              -WorkingDirectory $ServerDir -PassThru -WindowStyle Hidden
         [void]$p.WaitForExit($StopPlan.timeoutSec * 1000)
@@ -1133,9 +1138,17 @@ function Wait-RkStopped {
     # the safety gate uses, so this cannot call a server dead that the gate
     # would call alive.
     $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    # A telnet line can be lost the same ways a stdin line can (see above), and
+    # here the socket gives no pipe to fail on. Same answer: re-send, do not predict.
+    $nextTelnet = (Get-Date).AddSeconds($ResendSec)
     while ((Get-Date) -lt $deadline) {
       if ($Proc.WaitForExit(2000)) { return $true }
       $live = Get-RkServerLiveness -ServerDir $ServerDir -Loader $Loader -Template $Game
+      if ($live.alive -and ($StopPlan.kind -eq 'telnet') -and ((Get-Date) -ge $nextTelnet)) {
+        $nextTelnet = (Get-Date).AddSeconds($ResendSec)
+        Log ('still running after the stop request - re-sending "' + $StopPlan.command + '" over telnet.')
+        [void](Send-RkTelnetLine -Line $StopPlan.command -NoExit)
+      }
       if (-not $live.alive) {
         Log ('the server itself is gone, but the launcher process (pid ' + $Proc.Id + ') has not exited.')
         # Get-RkServerLiveness answers with .reasons (why it called something
@@ -1279,6 +1292,7 @@ function Test-RkCanBroadcast {
   # lap can refuse to stop a server it cannot warn.
   if (-not $Game.broadcast.format) { return $false }
   if ($Game.broadcast.kind -eq 'bridge') { return (Test-RkBridgeLoaded) }
+  if ($Game.broadcast.kind -eq 'telnet') { return ($StopPlan.kind -eq 'telnet') }
   if ($Game.broadcast.kind -ne 'stdin') { return $false }
   if ($StopPlan.kind -ne 'stdin') { return $false }
   return $true
@@ -1307,6 +1321,11 @@ function Send-RkBroadcast {
     } catch {
       Log ('broadcast failed: ' + $_.Exception.Message)
     }
+    return
+  }
+
+  if ($Game.broadcast.kind -eq 'telnet') {
+    if (Send-RkTelnetLine -Line $line) { Log ('broadcast: ' + $line) }
     return
   }
 
@@ -1351,9 +1370,8 @@ function Invoke-ServerRun {
     $sink = {
       param($s, $e)
       if ($null -eq $e.Data) { return }
-      # The echo is the half that can fail: after a Ctrl+C stop the supervisor
-      # may have no console left to write to (see Restore-RkConsole), and an
-      # unguarded Write-Host then throws inside an event handler, where the error
+      # The echo is the half that can fail: a supervisor started without a usable
+      # console throws from Write-Host, and inside an event handler that error
       # surfaces nowhere useful. The FILE write is the record and it is attempted
       # regardless of whether anybody is watching the window.
       try { Write-Host $e.Data } catch {}
@@ -1477,6 +1495,10 @@ function Invoke-ServerRun {
             'ready' {
               $readySettled = 'ready'
               Log ('the server finished starting after ' + $secs + 's: ' + $rd.readyLine)
+              if ($script:State.lastRecovery -and (-not $script:State.lastRecovery.upAt)) {
+                $script:State.lastRecovery.upAt = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
+                Save-State
+              }
             }
             'trouble' {
               $readySettled = 'trouble'
@@ -1722,6 +1744,26 @@ function Invoke-ServerRun {
   return @{ exitCode = $exitCode; userStopped = $userStopped; maintenance = $maintenance; forced = $forced; stillAlive = $false; pid = $proc.Id; consoleLog = $consoleLog; gameGone = $gameGone }
 }
 
+# ---- A copy of the world before it is started over ([R-117]) -----------------
+function Invoke-RkSaveBackup {
+  # Never in the way of the restart: Invoke-RkBackup returns whatever happens, and
+  # this only reports it.
+  param([Parameter(Mandatory)][string]$Why)
+  if (-not $Game.backup) { return }
+  Commit 'BACKING_UP' ('Copying the save before the server is started again (' + $Why + ').') 'SHOULD_RUN'
+  $b = Invoke-RkBackup -ServerDir $ServerDir -Template $Game -Why $Why -Loader $Loader
+  if ($b.done) {
+    Log ('backup: ' + $b.sizeMB + ' MB in ' + $b.seconds + 's -> ' + $b.path + $(if ($b.pruned) { ' (' + $b.pruned + ' old generation(s) removed)' } else { '' }))
+  } else {
+    Log ('backup: ' + $(if ($b.skipped) { 'skipped' } else { 'FAILED' }) + ' - ' + $b.reason)
+    Toast ('respawnkeeper: ' + $ServerLabel) ('The save was not backed up: ' + $b.reason) 'important'
+  }
+  $script:State.lastBackup = [ordered]@{
+    at = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'); why = $Why; done = [bool]$b.done; reason = [string]$b.reason; sizeMB = $b.sizeMB
+  }
+  Save-State
+}
+
 # ---- Escalation (Tier2 / Tier3) ---------------------------------------------
 function Invoke-Escalation {
   # Tier1 said "I do not know this one". The hook is whatever the operator
@@ -1741,7 +1783,7 @@ function Invoke-Escalation {
 
   try {
     $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = (Get-Command powershell).Source
+    $psi.FileName = (Get-Command pwsh).Source
     $psi.Arguments = ('-NoProfile -ExecutionPolicy Bypass -File "' + $EscalationHook + '"' +
                       ' -ServerDir "' + $ServerDir + '"' +
                       ' -DiagnosisFile "' + $DiagFile + '"' +
@@ -1763,6 +1805,30 @@ function Invoke-Escalation {
     if ($first) { return $first.Trim() }
   }
   return 'HALT: escalation hook produced no verdict'
+}
+
+# CLEAR AN INHERITED "IGNORE Ctrl+C" BEFORE ANY SERVER IS STARTED ([R-110], 2026-10-14)
+#   The flag SetConsoleCtrlHandler(NULL, TRUE) sets lives in the process
+#   parameters and is COPIED INTO EVERY CHILD. A parent created with
+#   CREATE_NEW_PROCESS_GROUP has it set implicitly. Measured: Claude Code's Bash
+#   tool starts its shells that way (ConsoleFlags=0x1 from bash down; its
+#   PowerShell tool gives 0x0), so a server started through server_ctl from Bash
+#   inherited "ignore Ctrl+C" through this supervisor and cmd.exe, and
+#   GenerateConsoleCtrlEvent(CTRL_C) reached it and was dropped - the stop
+#   "did not exit within 180s" every such run. Clearing it here, once, means the
+#   children start with 0 whoever launched us. Only for stop channels that ARE
+#   Ctrl+C, so no other game's console behaviour changes.
+if ($StopPlan.kind -eq 'ctrlc' -or $StopPlan.kind -eq 'close') {
+  try {
+    Initialize-RkConsoleApi
+    if ([Rk.Console]::SetConsoleCtrlHandler([IntPtr]::Zero, $false)) {
+      Log 'Ctrl+C: cleared any inherited "ignore Ctrl+C" flag before starting the server (a launcher started with CREATE_NEW_PROCESS_GROUP passes it down and the stop would never be received).'
+    } else {
+      Log 'Ctrl+C: WARNING - could not clear an inherited "ignore Ctrl+C" flag; if this run was started from such a launcher the Ctrl+C stop will not be received.'
+    }
+  } catch {
+    Log ('Ctrl+C: WARNING - could not clear an inherited "ignore Ctrl+C" flag: ' + $_.Exception.Message)
+  }
 }
 
 # Opened exactly once here, after every abort/preflight check above has
@@ -1858,6 +1924,8 @@ while ($true) {
       } catch { Log ('health check failed (not fatal): ' + $_.Exception.Message) }
     }
 
+    Invoke-RkSaveBackup -Why 'maintenance'
+
     # restartAfter=false is a setting about the MORNING lap ("take it down and
     # leave it for me"). A forced lap was asked for as a RESTART, so it comes
     # back up regardless.
@@ -1872,7 +1940,12 @@ while ($true) {
   }
 
   # ---- Clean stop: respect it. Never resurrect what a human stopped. -------
-  if ($run.userStopped -or (($run.exitCode -eq 0) -and ($ev.verdict -ne 'crash')) -or ($ev.verdict -eq 'clean')) {
+  # Exit code 0 only says something when the process we hold IS the game. Under
+  # launch.kind = 'script' it is the launcher's code, so a Valheim that died with
+  # no evidence and a batch file that then ended normally read as a stop somebody
+  # asked for, and [R-106]'s restart never came ([R-112]).
+  $exitZeroIsGames = (($run.exitCode -eq 0) -and ($Game.launch.kind -ne 'script'))
+  if ($run.userStopped -or ($exitZeroIsGames -and ($ev.verdict -ne 'crash')) -or ($ev.verdict -eq 'clean')) {
     Log 'clean stop (the shutdown was intentional).'
     Commit 'STOPPED' 'Clean stop. respawnkeeper is exiting on purpose; nothing will restart this server.' 'STOPPED_BY_USER'
     break
@@ -2044,6 +2117,10 @@ while ($true) {
     break
   }
 
+  Invoke-RkSaveBackup -Why 'crash'
+  $script:State.lastRecovery = [ordered]@{
+    at = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'); crash = $crashName; verdict = $verdictLine; upAt = ''
+  }
   Log ('restarting in ' + $RestartBackoffSec + 's (crash ' + $times.Count + '/' + $CrashLoopCount + ' in window, repairAttempts=' + $script:State.repairAttempts + ').')
   Commit 'RESTARTING' ($verdictLine + " -- restarting; it needs " + $SoakMin + " min of uptime to count as recovered.") 'SHOULD_RUN'
   Start-Sleep -Seconds $RestartBackoffSec

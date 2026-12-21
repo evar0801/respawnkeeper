@@ -1,6 +1,6 @@
 # ============================================================
 # rk-import-art.ps1 - turn what an image generator produced into what the stage
-# can read. ASCII only (PS 5.1 decodes a BOM-less .ps1 as ANSI).
+# can read. Runs on PowerShell 7 (pwsh).
 #
 # WHY THIS EXISTS. The stage already reads .rkspr and .png sheets, so the LAST
 # step of getting art onto the window was never the problem. The missing step is
@@ -34,10 +34,10 @@
 # case. See the LEGEND comment further down for what happens when it does.
 #
 #   # a background, sized exactly to the stage, never recoloured
-#   powershell -STA -File rk-import-art.ps1 -In room.png -Name bg-room -Width 128 -Height 128 -Fit cover
+#   pwsh -STA -File rk-import-art.ps1 -In room.png -Name bg-room -Width 128 -Height 128 -Fit cover
 #
 #   # a character, background keyed out, two frames sharing one legend
-#   powershell -STA -File rk-import-art.ps1 -In "sit0.png,sit1.png" -Name belka -Width 48 -Transparent auto -FrameNames sit.0,sit.1
+#   pwsh -STA -File rk-import-art.ps1 -In "sit0.png,sit1.png" -Name belka -Width 48 -Transparent auto -FrameNames sit.0,sit.1
 #
 # It prints the stage.json layer to paste, warns if the result will not fit the
 # stage next door, and never overwrites a hand-marked file without saying so.
@@ -729,4 +729,4 @@ Write-Host '  - "at" for a character is a guess from the canvas size; move it un
 Write-Host '  - byState maps every state to the same animation until there are more of them.'
 Write-Host '  - "tint": "state" only changes * and + pixels. Without a * pass it does nothing.'
 Write-Host ''
-Write-Host ('then look at it:  powershell -STA -File "' + (Join-Path (Split-Path -Parent $PSScriptRoot) 'render-stage.ps1') + '"')
+Write-Host ('then look at it:  pwsh -STA -File "' + (Join-Path (Split-Path -Parent $PSScriptRoot) 'render-stage.ps1') + '"')

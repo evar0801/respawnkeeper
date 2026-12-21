@@ -1,7 +1,7 @@
 # ============================================================
 # rk-setup.ps1 - build a respawnkeeper environment for ONE server folder,
 #                in its own window, and hand back a double-clickable launcher.
-# ASCII only (PS 5.1 decodes BOM-less .ps1 as ANSI).
+# Runs on PowerShell 7 (pwsh).
 #
 # Entry point: respawnkeeper.bat (double-click, or drop a server folder on it).
 #
@@ -51,10 +51,9 @@ $HarnessDir = $PSScriptRoot
 # to the nearest definition - so every existing call site is covered with no
 # call site edited.
 #
-# THE JAPANESE IS NOT IN THIS FILE ON PURPOSE. PS 5.1 decodes a BOM-less .ps1
-# as ANSI, and a single Japanese character in a script file breaks the parser
-# (project rule; same reason as rules\logscan-report.ja.json and
-# ui\panel-strings.ja.json). It lives in rk-setup-strings.ja.json, read as UTF-8.
+# THE JAPANESE IS NOT IN THIS FILE: it lives in rk-setup-strings.ja.json (read
+# as UTF-8) so every word is in one place and the English fallback below works
+# (same shape as rules\logscan-report.ja.json and ui\panel-strings.ja.json).
 #
 # SAFETY PROPERTY, and it is the reason this shape was chosen: T() returns its
 # input unchanged when there is no entry. So with the dictionary absent, empty,
@@ -73,7 +72,7 @@ $global:RkSetupLangMissing = New-Object 'System.Collections.Generic.HashSet[stri
 
 function Test-RkConsoleCanShowJapanese {
   # Can this console actually PRINT the dictionary, or would it print question
-  # marks? PowerShell 5.1 encodes console output with [Console]::OutputEncoding,
+  # marks? PowerShell encodes console output with [Console]::OutputEncoding,
   # which is the console codepage - 932 on this machine (measured 2026-09-13, so
   # Japanese renders natively and nothing needs changing). On a console left at
   # 437 the same text would come out as '?????'.
@@ -88,7 +87,7 @@ function Test-RkConsoleCanShowJapanese {
   try {
     $enc   = [Console]::OutputEncoding
     if (-not $enc) { return $false }
-    $probe = [string][char]0x30C6 + [string][char]0x30B9 + [string][char]0x30C8   # katakana TE SU TO
+    $probe = 'テスト'
     return ($enc.GetString($enc.GetBytes($probe)) -eq $probe)
   } catch { return $false }
 }
@@ -341,7 +340,7 @@ $legacy = Get-RkLegacyWatchdog -ServerDir $ServerDir
 if ($legacy.taskArmed) {
   Warn ('The legacy fc8 watchdog is installed AND its scheduled task "' + $legacy.taskName + '" is ARMED.')
   Warn 'Two supervisors would start this server underneath each other, so respawnkeeper will refuse to run.'
-  Warn ('Disarm it first:  powershell -File "' + $legacy.uninstall + '"')
+  Warn ('Disarm it first:  pwsh -File "' + $legacy.uninstall + '"')
 }
 foreach ($tn in @($game.conflicts.scheduledTasks | Where-Object { $_ })) {
   $t = Get-ScheduledTask -TaskName $tn -ErrorAction SilentlyContinue
@@ -425,7 +424,7 @@ if (-not $ver.stop) {
 Title '3b. which account pays for the model'
 
 $modelBackend = 'subscription'
-$modelName    = 'claude-opus-5'
+$modelName    = 'claude-opus-5-6'
 $apiKeyEnv    = 'ANTHROPIC_API_KEY'
 
 if ($hookPath) {
@@ -564,7 +563,7 @@ if ($existing -and (-not $NonInteractive)) {
 }
 
 if (-not $existing) {
-  Write-RkJson -Path $profileFile -Object ([ordered]@{
+  $newProfile = [ordered]@{
     schema      = 'respawnkeeper/profile/2'
     profile     = $Policy
     createdAt   = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
@@ -632,12 +631,18 @@ if (-not $existing) {
     # HALT notice, which is the one worth hearing [R-023].
     enableToast     = $true
     toastLevel      = 'important'   # off | important | all
-  })
+  }
+  # What is simply true of this GAME, not a policy anyone picks: Valheim and 7dtd
+  # write no crash report, and an empty 7dtd is silent for most of an hour.
+  if ($game.profileDefaults) {
+    foreach ($k in $game.profileDefaults.Keys) { $newProfile[$k] = $game.profileDefaults[$k] }
+  }
+  Write-RkJson -Path $profileFile -Object $newProfile
   Good ('profile.json  ->  ' + $profileFile)
 }
 
 # ---- The three double-clickable files ---------------------------------------
-$psExe = 'powershell'
+$psExe = 'pwsh'
 $rkPs1 = Join-Path $HarnessDir 'respawnkeeper.ps1'
 $dgPs1 = Join-Path $HarnessDir 'rk-diagnose.ps1'
 
@@ -716,11 +721,16 @@ if (-not $NoRegister) {
     $have = $false
     foreach ($s in $list) { if ($s.TrimEnd('\') -ieq $mine) { $have = $true } }
     if (-not $have) { [void]$list.Add($mine) }
-    Write-RkJson -Path $registry -Object ([ordered]@{
+    # Built from scratch, so every field not named here would be dropped: this
+    # used to erase scanRoots, which is the panel's own sweep ([R-115]).
+    $out = [ordered]@{
       schema  = 'respawnkeeper/servers/1'
       updated = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
       servers = @($list)
-    })
+    }
+    if ($reg -and $reg.scanRoots)    { $out['scanRoots']    = @($reg.scanRoots) }
+    if ($reg -and $reg.replicaRoots) { $out['replicaRoots'] = @($reg.replicaRoots) }
+    Write-RkJson -Path $registry -Object $out
     if ($have) { Good 'servers.json  ->  the panel already lists this folder' }
     else       { Good 'servers.json  ->  registered, so the panel shows this folder' }
   } catch { Warn ('could not register this folder for the panel (servers.json): ' + $_.Exception.Message) }
@@ -744,7 +754,7 @@ Write-Host '      rk-restart.bat    restart now through the maintenance lap (war
 Write-Host '      rk-diagnose.bat   read the last crash, change nothing'
 Write-Host ''
 Write-Host '    Before writing anything into that server folder yourself, check the repair lock:'
-Write-Host ('      powershell -File "' + (Join-Path $HarnessDir 'rk-lock.ps1') + '" -ServerDir "' + $ServerDir + '" -Check')
+Write-Host ('      pwsh -File "' + (Join-Path $HarnessDir 'rk-lock.ps1') + '" -ServerDir "' + $ServerDir + '" -Check')
 Write-Host ''
 
 # Only the successful full run writes the report, and that is the run worth

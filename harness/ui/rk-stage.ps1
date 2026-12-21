@@ -1,6 +1,6 @@
 # ============================================================
 # rk-stage.ps1 - a stage: background layers and characters, driven by a
-# manifest, not by code. ASCII only (PS 5.1 decodes a BOM-less .ps1 as ANSI).
+# manifest, not by code. Runs on PowerShell 7 (pwsh).
 #
 # WHY THIS EXISTS. The keeper was drawn as a text pixel map because there was no
 # art yet. There will be art. The point of this file is that adding it - a

@@ -1,6 +1,6 @@
 # ============================================================
 # rk-finish-setup.ps1 - the two steps an agent is not allowed to take.
-# ASCII only (PS 5.1 decodes BOM-less .ps1 as ANSI).
+# Runs on PowerShell 7 (pwsh).
 #
 # Entry point: ..\finish-setup.bat (double-click).
 #
@@ -118,7 +118,7 @@ $pkc = Join-Path (Split-Path -Parent $RepoDir) 'pokemoncraft\server'
 if (Test-Path -LiteralPath $pkc) {
   # -CheckOnly reports with Write-Host, which does NOT travel down the pipeline:
   # without 6>&1 the filter below matches nothing and the whole report prints.
-  # (Same trap as fc8's log capture; noted in the project notes (powershell51-gotchas).)
+  # (Same trap as fc8's log capture; noted in knowledge\失敗と教訓\この実装で踏んだPowerShell_5.1の罠4件.md.)
   $report = & (Join-Path $HarnessDir 'respawnkeeper.ps1') -ServerDir $pkc -CheckOnly 6>&1 2>$null
   $wanted = 'Profile     =|Daily check =|AutoRestart =|  model     =|Running now ='
   foreach ($line in $report) {

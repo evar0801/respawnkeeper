@@ -1,6 +1,6 @@
 # ============================================================
 # respawnkeeper daily log-scan rules
-# ASCII only. Data only (Import-PowerShellDataFile).
+# Data only (Import-PowerShellDataFile).
 #
 # These do NOT decide anything. The daily scan counts every WARN/ERROR signature
 # it finds; these rules only decide WHERE IN THE REPORT a signature is printed,
@@ -16,7 +16,7 @@
 #                       error - it is the reason to read the report at all.
 #
 # PROVENANCE. Every rule comes from the counted table in
-# ..\..\the project notes (crash-patterns) section 2-2, which was built from 28 real
+# ..\..\knowledge\仕組み\fc8_crash-reports・logs統計分析とpokemoncraft再発リスク判定.md section 2-2, which was built from 28 real
 # fc8 log files. The counts in the notes are that sample's actual counts.
 # ============================================================
 @{
@@ -116,7 +116,7 @@
       class = 'benign'
       pattern = 'possible mod dimension with no region folder'
       title = 'A dimension has not been generated yet'
-      note = 'fc8 sample: ~300 hits (FTB Backups scanning). READ THIS ONE CAREFULLY: it is NOT region corruption. It was misread as corruption once already - the analysis in crash-patterns.md had to walk that back.'
+      note = 'fc8 sample: ~300 hits (FTB Backups scanning). READ THIS ONE CAREFULLY: it is NOT region corruption. It was misread as corruption once already - the analysis in fc8_crash-reports・logs統計分析とpokemoncraft再発リスク判定.md had to walk that back.'
     },
     @{
       id = 'vanilla-rejected'

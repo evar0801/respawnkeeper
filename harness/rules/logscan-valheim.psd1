@@ -1,6 +1,6 @@
 # ============================================================
 # respawnkeeper daily log-scan rules - VALHEIM
-# ASCII only. Data only (Import-PowerShellDataFile).
+# Data only (Import-PowerShellDataFile).
 #
 # WHY THIS FILE EXISTS (2026-09-15)
 #

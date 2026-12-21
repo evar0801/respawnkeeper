@@ -1,6 +1,6 @@
 # ============================================================
 # rk-async.ps1 - one background read at a time, picked up by a timer.
-# ASCII only (PS 5.1 decodes a BOM-less .ps1 as ANSI).
+# Runs on PowerShell 7 (pwsh).
 #
 # WHY THIS FILE EXISTS. The panel moved its four-second read off the dispatcher
 # thread in [R-091] and the freeze went away there. The console window kept
@@ -62,7 +62,12 @@ function Start-RkGather {
       # MTA on purpose: nothing in here may touch a window, and saying so in
       # the apartment model is cheaper than trusting a comment.
       $rs.ApartmentState = 'MTA'
-      $rs.ThreadOptions  = 'ReuseThread'
+      # NOT ThreadOptions = 'ReuseThread'. On PowerShell 7 a ReuseThread
+      # runspace that is CloseAsync'd while a read is still running never
+      # lets the process exit: the panel window closes and pwsh.exe stays
+      # behind forever (reproduced 2026-10-16, 5.1 exits in 3 s, 7 hangs).
+      # The default thread option exits at once, and the dot-sourced state
+      # still survives because it lives in the runspace, not on the thread.
       $rs.Open()
       $Gather.Runspace = $rs
     }

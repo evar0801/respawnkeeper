@@ -1,6 +1,6 @@
 # ============================================================
 # Valheim dedicated server
-# ASCII only. Data only.
+# Data only.
 #
 # REWRITTEN 2026-09-12 ([R-071] / [R-072]). The previous version was written by
 # inspecting the Steam install folder and it was wrong in three ways that the
@@ -116,7 +116,7 @@
     # POSITIVE CONTROL, 2026-09-14. Everything before this was the ABSENCE of
     # the server ("no probe reported it alive" at the moment it stopped), which
     # is not evidence that a probe can ever find it - the shape of mistake
-    # the project notes (live-verification) is about. So the server was started and
+    # knowledge\失敗と教訓\自己テストでは触れない3つ.md is about. So the server was started and
     # watched WHILE RUNNING: valheim_server pid 22416 held UDP 2456, both probes
     # fired, and Get-RkServerLiveness returned alive on every one of ~30 samples.
     # 2456 ONLY. The launcher also uses 2457, and that one has never been
@@ -141,7 +141,7 @@
     cleanShutdown   = @{ by = 'measured'; on = '2026-09-12'; how = 'taken from a 225-line transcript of a real Ctrl+C shutdown. The previous guess, read out of assembly strings, matched ZERO lines' }
     exception       = @{ by = 'measured'; on = '2026-09-12'; how = 'tightened after the old pattern produced 4 false positives in a HEALTHY boot (Unity prints stack frames for unsupported shaders when headless)' }
     savedir         = @{ by = 'measured'; on = '2026-09-12'; how = '-savedir was honoured: the server logged the path and wrote worlds_local\<name>.db underneath it, leaving the frozen world set untouched' }
-    connect         = @{ by = 'inferred'; on = '2026-09-12'; how = 'strings extracted from assembly_valheim.dll' }
+    connect         = @{ by = 'measured'; on = '2026-11-18'; how = 'RkBridge writes [RKB1] join name=<n> uid=<id> / [RKB1] leave name=<n> uid=<id>; 11 joins and 10 leaves with real players in logs\everheim_20261118_*.log' }
     # THE ONE THAT UNBLOCKS dailyMaintenance (2026-09-23). Not "the mod was
     # built" and not "the file was dropped" - the server SAID IT SAID IT, in
     # its own log, with the text that was sent.
@@ -221,6 +221,45 @@
     kind      = 'bridge'
     format    = 'say {0}'
     readyLine = '\[RKB1\] up '
+  }
+
+  # What the console window lists as examples on its command screen. These are
+  # the verbs RkBridge actually answers (RkBridge.cs Run(); anything else comes
+  # back '[RKB1] cmd-fail ... why=unknown-verb'). Keep this list in step with
+  # that switch when the bridge learns a new verb.
+  #
+  # usage/values feed the input box's completion (ui\rk-complete.ps1 has the
+  # grammar). They are the same verbs as examples, written as grammar: argument
+  # order is RkBridge's (Admin.cs Event/SetSkill/At), and [player] is optional
+  # where RkBridge falls back to "the first person online".
+  commands = @{
+    examples = @('help', 'status', 'players', 'say hello', 'save', 'time', 'sleep', 'ids', 'kick <name>', 'ban <name|id>', 'unban <id>', 'banned', 'admins', 'event army_eikthyr <name>', 'stopevent', 'raid <name>', 'raidend', 'whiteout <name>', 'whiteoutend', 'setskill Knives 50 <name>')
+    usage = @(
+      'help', 'status', 'players', 'say <text...>', 'save', 'time', 'sleep', 'ids',
+      'kick <player>', 'ban <player>', 'unban <id>', 'banned', 'admins',
+      'event <event> [player]', 'stopevent',
+      'raid [player]', 'raidend', 'whiteout [player]', 'whiteoutend',
+      'setskill <skill> <level> <player>'
+    )
+    values = @{
+      # Skills.SkillType, read out of assembly_valheim.dll's metadata
+      # 2026-11-22 (None and All left out: SetSkillCommand.Resolve rejects them).
+      skill = @('Swords', 'Knives', 'Clubs', 'Polearms', 'Spears', 'Blocking', 'Axes', 'Bows',
+                'ElementalMagic', 'BloodMagic', 'Unarmed', 'Pickaxes', 'WoodCutting', 'Crossbows',
+                'Jump', 'Sneak', 'Run', 'Swim', 'Fishing', 'Cooking', 'Farming', 'Crafting', 'Dodge', 'Ride')
+      level = @('0', '10', '25', '50', '75', '100')
+      # Random events. Events live in scene data, not code, so this list could
+      # not be read out of the game the way the skills were. Seen for real:
+      # army_eikthyr, army_theelder (server logs); army_gjall, foresttrolls,
+      # blobs, skeletons, surtlings, wolves, bats, ghosts, hildirboss1-3 (strings
+      # in valheim_server_Data, 2026-11-22). The rest are the vanilla names as
+      # commonly listed - UNVERIFIED. A wrong one costs nothing: RkBridge checks
+      # HaveEvent and answers 'cmd-fail kind=event why=no-such-event:<name>'.
+      event = @('army_eikthyr', 'army_theelder', 'army_bonemass', 'army_moder', 'army_goblin',
+                'army_gjall', 'army_seekers', 'army_charred',
+                'foresttrolls', 'blobs', 'skeletons', 'surtlings', 'wolves', 'bats', 'ghosts',
+                'hildirboss1', 'hildirboss2', 'hildirboss3')
+    }
   }
 
   process = @{
@@ -361,11 +400,17 @@
     cleanShutdown = 'Game - OnApplicationQuit|Net scene destroyed|Stopping listening socket|Sending disconnect msg'
     # Requires an actual exception, not just an indented stack frame.
     exception     = 'Unhandled Exception|NullReferenceException|IndexOutOfRangeException|InvalidOperationException|System\.\w+Exception'
-    # STILL INFERRED: no client connected during the measured run, so these two
-    # have never been seen. They also carry no capture group for the player name,
-    # which is why playerRoster stays unavailable rather than showing zero.
-    connect       = 'Got connection SteamID|Got handshake from client'
-    disconnect    = 'Closing socket|Peer disconnected'
+    # REPLACED 2026-11-18. The vanilla lines ('Got connection SteamID',
+    # 'Closing socket') never carry the player's name, which kept playerRoster
+    # off. RkBridge (Everheim, [R-101]) prints one line per arrival and departure
+    # with the character name, measured with real players on 2026-11-18:
+    #   [RKB1] join name=Player1 uid=1
+    #   [RKB1] leave name=Player1 uid=2
+    # The name is taken up to ' uid=' so names with spaces survive. A server
+    # without RkBridge never prints these and simply shows nobody - the
+    # bridge's '[RKB1] up' line in the same log is how to tell the two apart.
+    connect       = '\[RKB1\] join name=(.+?) uid='
+    disconnect    = '\[RKB1\] leave name=(.+?) uid='
 
     # ---- ADDED 2026-09-15: WHICH LINES ARE A COMPLAINT --------------------
     # rk-logscan.ps1 used to decide this with one hardcoded constant,
@@ -417,7 +462,7 @@
     #
     # That is a two-layer version of the same blindness this field exists to
     # fix, and it is only visible if you check the layers TOGETHER. The check
-    # is in the project notes (per-game-log-vocabulary): for each rule, count lines in
+    # is in knowledge\失敗と教訓\「WARNが0件」は健康の証拠ではない.md: for each rule, count lines in
     # the raw log vs lines that survive this pattern. inLog > 0 and reached = 0
     # means a dead rule. Run it whenever either layer changes.
     #

@@ -1,6 +1,6 @@
 # ============================================================
 # Minecraft dedicated server (Forge 1.20.1 / NeoForge 1.21.1)
-# ASCII only. Data only - loaded with Import-PowerShellDataFile.
+# Data only - loaded with Import-PowerShellDataFile.
 #
 # The reference template: this is the one respawnkeeper was built against, and
 # the only one whose launch and stop paths have actually been exercised
@@ -33,6 +33,26 @@
 
   stop = @{ kind = 'stdin'; command = 'stop'; timeoutSec = 120 }
   broadcast = @{ kind = 'stdin'; format = 'say {0}' }
+
+  # The console window's examples and completion (ui\rk-complete.ps1 has the
+  # grammar). Vanilla server commands only - every Forge/NeoForge pack adds its
+  # own, and listing a mod's command here would offer it on packs without it.
+  commands = @{
+    examples = @('list', 'say hello', 'save-all', 'time set day', 'weather clear')
+    usage = @(
+      'list', 'say <text...>', 'save-all', 'save-off', 'save-on', 'stop',
+      'time set <day|noon|night|midnight>', 'time add <ticks>', 'time query <daytime|gametime|day>',
+      'weather <clear|rain|thunder>',
+      'kick <player> [reason...]', 'ban <player> [reason...]', 'pardon <player>', 'banlist',
+      'op <player>', 'deop <player>',
+      'whitelist add <player>', 'whitelist remove <player>', 'whitelist <list|on|off|reload>',
+      'gamemode <survival|creative|adventure|spectator> [player]',
+      'difficulty <peaceful|easy|normal|hard>',
+      'tp <player> <player>', 'give <player> <item> [count]',
+      'tell <player> <text...>', 'seed', 'gamerule <rule> [value]'
+    )
+    values = @{}
+  }
 
   # java.exe alone would match every Java program on the machine, so the
   # supervisor additionally matches the loader path and version on the command

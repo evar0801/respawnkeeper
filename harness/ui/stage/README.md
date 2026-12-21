@@ -1,7 +1,7 @@
 # stage — 絵はどこにあって、どこに描くのか
 
 > このファイルは**エヴァが最初に開く1枚**。整理した経緯は `DECISIONS.md` [R-099]。
-> 仕組み（どう取り込まれるか）は `the project notes (belka-art-pipeline)` と `the project notes (hand-editing-dots)`。
+> 仕組み（どう取り込まれるか）は `knowledge/手順/ベルカの絵の作り方.md` と `knowledge/手順/クリスタで描いて窓へ戻す.md`。
 
 ## いま画面に出ている絵は4枚だけ
 

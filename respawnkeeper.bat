@@ -19,6 +19,6 @@ rem Nothing is started and nothing outside the chosen server folder is written.
 rem ============================================================
 title respawnkeeper
 
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0harness\rk-entry.ps1" %*
+pwsh -NoProfile -ExecutionPolicy Bypass -File "%~dp0harness\rk-entry.ps1" %*
 
 if errorlevel 1 pause

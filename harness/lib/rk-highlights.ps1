@@ -1,6 +1,6 @@
 # ============================================================
 # rk-highlights.ps1 - what actually HAPPENED on the server, for a person.
-# ASCII only (PS 5.1 decodes a BOM-less .ps1 as ANSI).
+# Runs on PowerShell 7 (pwsh).
 #
 # WHY (Eva, 2026-09-14): "if you are going to report to me, what I want to know
 # is the main problems, one line per topic, and anything interesting that

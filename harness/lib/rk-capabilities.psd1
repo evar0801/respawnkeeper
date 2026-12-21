@@ -1,6 +1,6 @@
 # ============================================================
 # rk-capabilities.psd1 - what each respawnkeeper feature NEEDS from a template.
-# ASCII only. Data only - loaded with Import-PowerShellDataFile.
+# Data only - loaded with Import-PowerShellDataFile.
 #
 # WHY THIS FILE EXISTS ([R-072], 2026-09-12)
 #

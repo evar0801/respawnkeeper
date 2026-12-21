@@ -1,6 +1,6 @@
 # ============================================================
 # rk-logscout.ps1 - work out where a game server's log comes from, BEFORE
-# writing a template for it. ASCII only (PS 5.1 decodes a BOM-less .ps1 as ANSI).
+# writing a template for it. Runs on PowerShell 7 (pwsh).
 #
 # WHY (Eva, 2026-09-14): the log is the first thing to establish about a new
 # game, because everything that claims a server is running or healthy is read

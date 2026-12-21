@@ -1,8 +1,7 @@
 # ============================================================
 # panel-model.ps1 - what the control panel KNOWS, with no window attached.
-# ASCII only (PS 5.1 decodes BOM-less .ps1 as ANSI; one Japanese character in a
-# script file breaks the parser - every Japanese string is in
-# panel-strings.ja.json instead).
+# Runs on PowerShell 7 (pwsh). Every Japanese string is in panel-strings.ja.json
+# so the wording lives in one place.
 #
 # Dot-sourced by rk-panel.ps1 (the window) and render-preview.ps1 (the offscreen
 # renderer). They share this file rather than each holding a copy, because a
@@ -210,16 +209,77 @@ function New-RkPanelWindow {
   #
   # Wrapped because the API is Windows 7+ and absent on some hosts; an icon is
   # not worth failing to open a window over.
+  #
+  # 2026-11-14 [R-119]: THE PROCESS-WIDE ID STOPPED WORKING when the harness
+  # moved to pwsh ([R-111]). The pwsh on this machine is the Store (MSIX) build,
+  # and a packaged process carries the package's ID
+  # (Microsoft.PowerShell_8wekyb3d8bbwe!App, measured with
+  # GetApplicationUserModelId) - SetCurrentProcessExplicitAppUserModelID is
+  # ignored, so the taskbar went back to the PowerShell logo. Launching the exe
+  # by its full WindowsApps path does not shed the identity either (measured).
+  # What does work is the PER-WINDOW property store: a window whose
+  # System.AppUserModel.ID is set gets its own taskbar group even inside a
+  # packaged process (measured side by side: fixed window = respawnkeeper face,
+  # unfixed window = PowerShell logo). That is done in SourceInitialized below,
+  # because the HWND does not exist yet here. The process-wide call stays: it is
+  # what works under an unpackaged pwsh (MSI/zip), and it costs nothing.
   if (-not $script:RkAppIdSet) {
     $script:RkAppIdSet = $true
     try {
-      if (-not ('RkShell' -as [type])) {
+      if (-not ('RkNative.Shell' -as [type])) {
         Add-Type -Namespace RkNative -Name Shell -MemberDefinition @'
 [DllImport("shell32.dll", CharSet=CharSet.Unicode, PreserveSig=false)]
 public static extern void SetCurrentProcessExplicitAppUserModelID(string AppID);
 '@ -ErrorAction Stop
       }
       [RkNative.Shell]::SetCurrentProcessExplicitAppUserModelID('Evar.respawnkeeper')
+    } catch { }
+    try {
+      if (-not ('RkNative.TaskbarId' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+namespace RkNative {
+  [StructLayout(LayoutKind.Sequential)]
+  public struct RkPropKey { public Guid fmtid; public uint pid; }
+  // PROPVARIANT, only the VT_LPWSTR shape is ever written.
+  [StructLayout(LayoutKind.Explicit)]
+  public struct RkPropVar { [FieldOffset(0)] public ushort vt; [FieldOffset(8)] public IntPtr p; [FieldOffset(16)] public IntPtr p2; }
+  [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  public interface IRkPropStore {
+    [PreserveSig] int GetCount(out uint c);
+    [PreserveSig] int GetAt(uint i, out RkPropKey k);
+    [PreserveSig] int GetValue(ref RkPropKey k, out RkPropVar v);
+    [PreserveSig] int SetValue(ref RkPropKey k, ref RkPropVar v);
+    [PreserveSig] int Commit();
+  }
+  public static class TaskbarId {
+    [DllImport("shell32.dll")]
+    static extern int SHGetPropertyStoreForWindow(IntPtr h, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IRkPropStore ps);
+    static readonly Guid Fmt = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"); // PKEY_AppUserModel_*
+    static void Put(IRkPropStore ps, uint pid, string val) {
+      RkPropKey k = new RkPropKey(); k.fmtid = Fmt; k.pid = pid;
+      RkPropVar v = new RkPropVar(); v.vt = 31; v.p = Marshal.StringToCoTaskMemUni(val);
+      try { int hr = ps.SetValue(ref k, ref v); if (hr != 0) Marshal.ThrowExceptionForHR(hr); }
+      finally { Marshal.FreeCoTaskMem(v.p); }
+    }
+    // pid 5 = ID. 2/3/4 = RelaunchCommand / RelaunchIconResource /
+    // RelaunchDisplayNameResource - must be set together; they make a pinned
+    // button relaunch respawnkeeper.exe instead of a bare pwsh.
+    public static void Set(IntPtr hwnd, string appId, string relaunchCmd, string iconRes, string name) {
+      Guid iid = new Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
+      IRkPropStore ps; int hr = SHGetPropertyStoreForWindow(hwnd, ref iid, out ps);
+      if (hr != 0) Marshal.ThrowExceptionForHR(hr);
+      try {
+        if (!string.IsNullOrEmpty(relaunchCmd)) { Put(ps, 2, relaunchCmd); Put(ps, 3, iconRes); Put(ps, 4, name); }
+        Put(ps, 5, appId);
+        ps.Commit();
+      } finally { Marshal.ReleaseComObject(ps); }
+    }
+  }
+}
+'@ -ErrorAction Stop
+      }
     } catch { }
   }
 
@@ -340,6 +400,24 @@ public static extern void SetCurrentProcessExplicitAppUserModelID(string AppID);
     } catch {
       try { $win.Icon = [System.Windows.Media.Imaging.BitmapFrame]::Create([uri]$ico) } catch { }
     }
+  }
+
+  # Per-window taskbar identity (see the top of this function for why the
+  # process-wide one is not enough under the Store pwsh). The HWND exists only
+  # from SourceInitialized on, and that is still before the window is shown,
+  # so the button never appears in the PowerShell group first.
+  if ('RkNative.TaskbarId' -as [type]) {
+    $rkRoot = Split-Path -Parent (Split-Path -Parent $script:PanelUiDir)
+    $rkExe  = Join-Path $rkRoot 'respawnkeeper.exe'
+    $relaunch = if (Test-Path -LiteralPath $rkExe) { '"' + $rkExe + '"' } else { '' }
+    $icoRes   = $ico + ',0'
+    $win.Add_SourceInitialized({
+      param($sender, $e)
+      try {
+        $h = (New-Object System.Windows.Interop.WindowInteropHelper($sender)).Handle
+        [RkNative.TaskbarId]::Set($h, 'Evar.respawnkeeper', $relaunch, $icoRes, 'respawnkeeper')
+      } catch { }
+    }.GetNewClosure())
   }
 
   return $win
@@ -594,6 +672,7 @@ function Get-RkKnownServers {
         servers = @($toWrite)
       }
       if ($reg -and $reg.scanRoots) { $out['scanRoots'] = @($reg.scanRoots) }
+      if ($reg -and $reg.replicaRoots) { $out['replicaRoots'] = @($reg.replicaRoots) }
       Write-RkJson -Path $script:PanelRegistryFile -Object $out
     } catch {}
   }

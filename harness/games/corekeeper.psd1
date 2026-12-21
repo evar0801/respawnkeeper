@@ -1,6 +1,6 @@
 # ============================================================
 # Core Keeper dedicated server
-# ASCII only. Data only.
+# Data only.
 #
 # !! UNVERIFIED - NOTHING IN THIS FILE HAS BEEN CHECKED AGAINST A REAL INSTALL.
 #

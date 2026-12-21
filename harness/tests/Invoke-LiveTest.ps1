@@ -1,6 +1,6 @@
 # ============================================================
 # Invoke-LiveTest.ps1 - the three mechanisms Invoke-SelfTest cannot cover.
-# ASCII only (PS 5.1 decodes BOM-less .ps1 as ANSI).
+# Runs on PowerShell 7 (pwsh).
 #
 # Invoke-SelfTest proves the crash -> diagnose -> repair -> restart loop. It
 # deliberately does NOT cover these three, because each one needs something the
@@ -17,8 +17,8 @@
 # Everything runs in a throwaway sandbox. It never reads or writes fc8 or
 # pokemoncraft, and it never starts a real server.
 #
-#   powershell -File tests\Invoke-LiveTest.ps1
-#   powershell -File tests\Invoke-LiveTest.ps1 -RunEscalation   # spends tokens
+#   pwsh -File tests\Invoke-LiveTest.ps1
+#   pwsh -File tests\Invoke-LiveTest.ps1 -RunEscalation   # spends tokens
 # ============================================================
 
 param(
@@ -228,7 +228,7 @@ if (-not $haveSim) {
   # desktop pointing at a sandbox this script deletes on the way out.
   $job = Start-Job -ScriptBlock {
     param($rk, $dir, $out)
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $rk -ServerDir $dir -NoConsoleWindow *>&1 | Out-File -FilePath $out -Encoding utf8
+    & pwsh -NoProfile -ExecutionPolicy Bypass -File $rk -ServerDir $dir -NoConsoleWindow *>&1 | Out-File -FilePath $out -Encoding utf8
   } -ArgumentList $rk, $Sandbox, $supLog
 
   # Wait for the lap: the log says maintenance happened, then the server is up again.
@@ -310,7 +310,7 @@ if (-not $haveSim) {
   $supLog = Join-Path $Sandbox 'livetest-supervisor-l4.log'
   $job = Start-Job -ScriptBlock {
     param($rk, $dir, $out)
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $rk -ServerDir $dir -NoConsoleWindow *>&1 | Out-File -FilePath $out -Encoding utf8
+    & pwsh -NoProfile -ExecutionPolicy Bypass -File $rk -ServerDir $dir -NoConsoleWindow *>&1 | Out-File -FilePath $out -Encoding utf8
   } -ArgumentList $rk, $Sandbox, $supLog
 
   # Up, and announced: harness.lock names a live respawnkeeper.
@@ -566,7 +566,7 @@ echo fake server: clean shutdown >> "%LOG%"
 exit /b 0
 "@
 
-  # .ps1 because Request-RkStop runs every stop script with `powershell -File`.
+  # .ps1 because Request-RkStop runs every stop script with `pwsh -File`.
   $stopPs1 = @"
 # Test fixture stop script. Ends the GAME and leaves the wrapper alone - which
 # is the entire point of this fixture.
@@ -603,7 +603,7 @@ New-Item -ItemType File -Path (Join-Path `$PSScriptRoot 'GAME_STOP') -Force | Ou
   # another one must not satisfy this server's lock. The first run after that
   # check existed failed right here - correctly - because this dummy did not
   # name the folder it was pretending to watch.
-  $fakeConsole = Start-Process -FilePath (Get-Command powershell).Source `
+  $fakeConsole = Start-Process -FilePath (Get-Command pwsh).Source `
                    -ArgumentList @('-NoProfile', '-Command', 'Start-Sleep 300', '#', 'ui\rk-console.ps1', '-ServerDir', ('"' + $W + '"')) `
                    -WindowStyle Hidden -PassThru
   Start-Sleep -Milliseconds 800
@@ -614,7 +614,7 @@ New-Item -ItemType File -Path (Join-Path `$PSScriptRoot 'GAME_STOP') -Force | Ou
 
   $job = Start-Job -ScriptBlock {
     param($rk, $dir, $games, $out)
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $rk -ServerDir $dir -GamesDir $games *>&1 | Out-File -FilePath $out -Encoding utf8
+    & pwsh -NoProfile -ExecutionPolicy Bypass -File $rk -ServerDir $dir -GamesDir $games *>&1 | Out-File -FilePath $out -Encoding utf8
   } -ArgumentList $rk, $W, $FixGames, $supLog
 
   $wd = Join-Path $WState 'watchdog.log'
@@ -766,7 +766,7 @@ if ($gameUp) {
   # $plantedOk is checked above, before the supervisor is started.
   $supText = ''
   if (Test-Path -LiteralPath $supLog) { $supText = (Get-Content -LiteralPath $supLog -Raw) }
-  $realWindows = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
+  $realWindows = @(Get-CimInstance Win32_Process -Filter "Name='pwsh.exe'" -ErrorAction SilentlyContinue |
                    Where-Object { $_.CommandLine -and ($_.CommandLine -match 'rk-console\.ps1') -and
                                   ($_.CommandLine -match [regex]::Escape($W)) -and
                                   ($_.ProcessId -ne $fakeConsole.Id) })
@@ -875,7 +875,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $FixGames 'wrappergame.psd1'))) {
   $supLog6 = Join-Path $Sandbox 'livetest-supervisor-l6.log'
   $job6 = Start-Job -ScriptBlock {
     param($rk, $dir, $games, $out)
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $rk -ServerDir $dir -GamesDir $games -AutoRestart *>&1 |
+    & pwsh -NoProfile -ExecutionPolicy Bypass -File $rk -ServerDir $dir -GamesDir $games -AutoRestart *>&1 |
       Out-File -FilePath $out -Encoding utf8
   } -ArgumentList $rk, $W6, $FixGames, $supLog6
 

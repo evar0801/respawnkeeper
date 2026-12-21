@@ -1,7 +1,7 @@
 # ============================================================
 # Invoke-TemplateConformance.ps1
 # Static conformance check for harness\games\*.psd1 against
-# harness\lib\rk-capabilities.psd1.  ASCII only.
+# harness\lib\rk-capabilities.psd1.
 #
 # STARTS NOTHING, STOPS NOTHING, TOUCHES NO SERVER FOLDER. It reads the
 # templates, reads the capabilities contract, and parses the harness source.
@@ -29,10 +29,10 @@
 #   2  at least one FAIL
 #
 # USAGE
-#   powershell -File harness\tests\Invoke-TemplateConformance.ps1
-#   powershell -File harness\tests\Invoke-TemplateConformance.ps1 -Template valheim
-#   powershell -File harness\tests\Invoke-TemplateConformance.ps1 -GamesDir <dir>
-#   powershell -File harness\tests\Invoke-TemplateConformance.ps1 -Explain
+#   pwsh -File harness\tests\Invoke-TemplateConformance.ps1
+#   pwsh -File harness\tests\Invoke-TemplateConformance.ps1 -Template valheim
+#   pwsh -File harness\tests\Invoke-TemplateConformance.ps1 -GamesDir <dir>
+#   pwsh -File harness\tests\Invoke-TemplateConformance.ps1 -Explain
 # ============================================================
 [CmdletBinding()]
 param(

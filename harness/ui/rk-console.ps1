@@ -1,6 +1,6 @@
 # ============================================================
-# rk-console.ps1 - the server console window. ASCII only (PS 5.1 decodes a
-# BOM-less .ps1 as ANSI; Japanese lives in panel-strings.ja.json).
+# rk-console.ps1 - the server console window. Runs on PowerShell 7
+# (pwsh); Japanese lives in panel-strings.ja.json.
 #
 # WHY THIS EXISTS. respawnkeeper launches Minecraft with `nogui`, so the server's
 # own Swing window never opens and the only face it has is a console. This is
@@ -18,8 +18,8 @@
 # alternative - launching java from here with redirected pipes - would make
 # "closed the window" and "killed the server" the same gesture.
 #
-#   powershell -STA -File harness\ui\rk-console.ps1 -ServerDir "<dir>"
-#   powershell -File harness\ui\rk-console.ps1 -ServerDir "<dir>" -Once
+#   pwsh -STA -File harness\ui\rk-console.ps1 -ServerDir "<dir>"
+#   pwsh -File harness\ui\rk-console.ps1 -ServerDir "<dir>" -Once
 # ============================================================
 
 param(
@@ -51,9 +51,18 @@ param(
   [string]$RenderTablet = '', # with -RenderTo: open this tablet screen first
   [switch]$RenderMin,         # with -RenderTo: render at the smallest size the
                               # window can be dragged to, not the default one
-  [double]$RenderScroll = 0   # with -RenderTablet: scroll the tablet down this
+  [double]$RenderScroll = 0,  # with -RenderTablet: scroll the tablet down this
                               # many pixels first, so a still picture can show
                               # what the middle of a long screen looks like
+  # Drive the command box of a REAL, shown window and print what it shows after
+  # each step, then close. Steps: 'type:<text>' appends text, 'key:<Key>' sends
+  # a key through the box's own PreviewKeyDown/KeyDown (Key names are
+  # System.Windows.Input.Key; 'key:Shift+Tab', 'key:Ctrl+Space'), 'wait:<ms>'
+  # pumps the dispatcher, 'box:tablet' switches to the tablet's input box.
+  # Used by tests\Invoke-ConsoleCompleteTest.ps1; never point it at a live
+  # server - an Enter really queues the line. Steps may also come as one
+  # string joined with '||' (pwsh -File cannot pass an array).
+  [string[]]$DriveKeys = @()
 )
 
 $ErrorActionPreference = 'Continue'
@@ -62,6 +71,7 @@ $ErrorActionPreference = 'Continue'
 . (Join-Path $PSScriptRoot 'rk-async.ps1')
 . (Join-Path $PSScriptRoot 'rk-players.ps1')
 . (Join-Path $PSScriptRoot 'rk-vitals.ps1')
+. (Join-Path $PSScriptRoot 'rk-complete.ps1')
 
 $ServerDir = (Resolve-Path -LiteralPath $ServerDir).Path
 Write-RkTrace 'console: model loaded'
@@ -82,7 +92,7 @@ $StateDir  = Join-Path $ServerDir 'respawnkeeper'
 # It is released twice over on the way out: Add_Closed for the ordinary case and
 # a finally for ShowDialog throwing. Both are safe to run because Unregister
 # deletes only a registration that positively names this process.
-if ((-not $Once) -and (-not $RenderTo)) {
+if ((-not $Once) -and (-not $RenderTo) -and (@($DriveKeys).Count -eq 0)) {
   [void](Register-RkUiWindow -LockFile (Get-RkConsoleLockFile -ServerDir $ServerDir) -ScriptPattern 'rk-console\.ps1')
 }
 $QueueDir  = Join-Path $StateDir 'console-in'
@@ -107,9 +117,14 @@ function Update-RkLogSource {
   # whenever there is no log yet: a server that starts AFTER the console does
   # creates its log (or its capture file) minutes later, and a window that
   # resolved once would stay blank for the rest of the evening.
+  #
+  # It also re-asks while a file IS showing. Games that name the log per launch
+  # (Valheim: logs\everheim_<stamp>.log) leave the old file in place after a
+  # restart, so "the file still exists" is not "the file is still current".
+  # Returning early on that kept a window opened at 16:38 on the 16:38 log
+  # through three restarts, frozen at the first stop (2026-11-18).
   param([switch]$Force)
   if (-not $Force) {
-    if ($script:LogFile -and (Test-Path -LiteralPath $script:LogFile)) { return }
     if (([datetime]::Now - $script:LogLookup).TotalSeconds -lt 5) { return }
   }
   $script:LogLookup = [datetime]::Now
@@ -168,7 +183,7 @@ function Read-RkLogChunk {
   # appears, this is not UTF-8 - fc8's Forge log is Shift-JIS. Valid UTF-8 never
   # decodes to U+FFFD.
   $text = [System.Text.Encoding]::UTF8.GetString($bytes)
-  if ($text.IndexOf([char]0xFFFD) -ge 0) { $text = [System.Text.Encoding]::Default.GetString($bytes) }
+  if ($text.IndexOf([char]0xFFFD) -ge 0) { $text = [System.Text.Encoding]::GetEncoding([System.Globalization.CultureInfo]::CurrentCulture.TextInfo.ANSICodePage).GetString($bytes) }
   return @($text -split "`r?`n" | Where-Object { $_ -ne '' })
 }
 
@@ -205,9 +220,23 @@ function Send-RkConsoleCommand([string]$line) {
   # Name carries the order: the supervisor replays them sorted by name, and a
   # counter breaks ties inside the same millisecond.
   $script:CmdSeq++
-  $name = ((Get-Date).ToUniversalTime().ToString('yyyyMMddHHmmssfff') + '-' + $script:CmdSeq.ToString('000') + '.cmd')
+  $stem = ((Get-Date).ToUniversalTime().ToString('yyyyMMddHHmmssfff') + '-' + $script:CmdSeq.ToString('000'))
+  # A game whose server mod reads this folder itself ('bridge', Valheim's
+  # RkBridge) takes one command per .txt and never sees a .cmd: the supervisor
+  # only drains .cmd into a stdin it holds, and a Ctrl+C-stopped game has none.
+  # Until 2026-11-18 everything typed here for Valheim sat as a .cmd nobody
+  # read. Written as .tmp and renamed, so the mod never reads half a line.
+  $bridge = $false
+  try { $bridge = ([string]$script:Game.broadcast.kind -eq 'bridge') } catch { $bridge = $false }
   try {
-    [System.IO.File]::WriteAllText((Join-Path $QueueDir $name), $line, (New-Object System.Text.UTF8Encoding($false)))
+    $enc = New-Object System.Text.UTF8Encoding($false)
+    if ($bridge) {
+      $tmp = Join-Path $QueueDir ('ui-' + $stem + '.tmp')
+      [System.IO.File]::WriteAllText($tmp, $line, $enc)
+      [System.IO.File]::Move($tmp, (Join-Path $QueueDir ('ui-' + $stem + '.txt')))
+    } else {
+      [System.IO.File]::WriteAllText((Join-Path $QueueDir ($stem + '.cmd')), $line, $enc)
+    }
     return $true
   } catch { return $false }
 }
@@ -1018,7 +1047,11 @@ function Build-TabCommand {
   $rows += (New-TabRow '')
   $rows += (New-TabRow (T 'tablet.command.chatHint') $script:Col.inkMuted -Size 12)
   $rows += (New-TabRow '')
-  foreach ($ex in @('list', 'say hello', 'save-all', 'time set day', 'weather clear')) {
+  # Examples come from the game template (commands.examples). The Minecraft
+  # five stay as the fallback; on Valheim they all came back unknown-verb.
+  $examples = @('list', 'say hello', 'save-all', 'time set day', 'weather clear')
+  try { if ($script:Game.commands.examples) { $examples = @($script:Game.commands.examples) } } catch { }
+  foreach ($ex in $examples) {
     $rows += (New-TabRow ('  ' + $ex) $script:Col.inkMuted -Mono -Size 12)
   }
   return $rows
@@ -1131,19 +1164,67 @@ function Test-HandoffArt {
   return $false
 }
 
-$script:HandFrame = 0
+# ---- one-shot scenes ----------------------------------------------------------
+# A scene is a state in stage.json that plays ONCE and then hands back to the
+# server-state loop: 'hand' (the tablet), and every 'attend-*' (the thanks
+# button: attend-novel, attend-coffee, ...). Its length is read from the art -
+# the longest timeline any layer maps that state to - so a scene with 40 frames
+# needs 40 frames and a manifest entry, not a code change. Tick 0 is never
+# shown (the first tick draws index 1), same as the hand-off always did.
+function Get-SceneLength([string]$state) {
+  $n = 0
+  if (-not $stage) { return 0 }
+  foreach ($L in $stage.Layers) {
+    if ($L.ByState -and $L.ByState.ContainsKey($state)) {
+      $c = @($L.Anims[$L.ByState[$state]]).Count
+      if ($c -gt $n) { $n = $c }
+    }
+  }
+  return $n
+}
+
+function Get-SceneStates([string]$prefix) {
+  $out = New-Object System.Collections.ArrayList
+  if (-not $stage) { return @() }
+  foreach ($L in $stage.Layers) {
+    if (-not $L.ByState) { continue }
+    foreach ($k in @($L.ByState.Keys)) {
+      if (([string]$k).StartsWith($prefix) -and -not $out.Contains([string]$k)) { [void]$out.Add([string]$k) }
+    }
+  }
+  return @($out)
+}
+
+$script:HandFrame  = 0
+$script:SceneState = ''
+$script:SceneLen   = 0
+$script:SceneDone  = $null
 $script:HandTimer = New-Object System.Windows.Threading.DispatcherTimer
 $script:HandTimer.Interval = [TimeSpan]::FromMilliseconds(110)
 $script:HandTimer.Add_Tick({
     $script:HandFrame++
     if ($stage) {
-      try { Update-RkStage -Stage $stage -Tick $script:HandFrame -State 'hand' -Signal $script:LastState.Brush } catch { }
+      try { Update-RkStage -Stage $stage -Tick $script:HandFrame -State $script:SceneState -Signal $script:LastState.Brush } catch { }
     }
-    if ($script:HandFrame -ge 8) {
+    if ($script:HandFrame -ge ($script:SceneLen - 1)) {
       $script:HandTimer.Stop()
-      Show-Tablet $script:HandoffScreen
+      if ($script:SceneDone) { & $script:SceneDone }
     }
   })
+
+function Start-Scene([string]$state, [scriptblock]$onDone) {
+  # Returns $false when the art for this scene is not there, so the caller can
+  # do the plain thing instead of waiting for a picture that does not exist.
+  $len = Get-SceneLength $state
+  if ($len -lt 2) { return $false }
+  if ($script:HandTimer.IsEnabled) { $script:HandTimer.Stop() }
+  $script:SceneState = $state
+  $script:SceneLen   = $len
+  $script:SceneDone  = $onDone
+  $script:HandFrame  = 0
+  $script:HandTimer.Start()
+  return $true
+}
 
 function Start-Handoff([string]$screen) {
   # Asking for the screen you are already looking at closes it. The button is
@@ -1151,8 +1232,7 @@ function Start-Handoff([string]$screen) {
   if ($script:TabletScreen -eq $screen) { Hide-Tablet; return }
   $script:HandoffScreen = $screen
   if (-not (Test-HandoffArt)) { Show-Tablet $screen; return }
-  $script:HandFrame = 0
-  $script:HandTimer.Start()
+  if (-not (Start-Scene 'hand' { Show-Tablet $script:HandoffScreen })) { Show-Tablet $screen }
 }
 
 function Invoke-RkUninstall {
@@ -1215,6 +1295,7 @@ function Invoke-TabletConfirm {
       if (-not $text -or -not $text.Trim()) { return }
       if (Send-RkConsoleCommand $text) {
         Add-LogLines @('> ' + $text.Trim())
+        Add-RkCompleteHistory $text
         $TabletInput.Text = ''
       } else {
         Add-LogLines @('> ' + $text.Trim() + '   [could not be queued]')
@@ -1223,8 +1304,16 @@ function Invoke-TabletConfirm {
     'attend' {
       # The interaction hook. With no art for it yet this is the line she says;
       # when a 'coffee' state exists in stage.json it will play here too.
-      $TxtStageLine.Text = T 'tablet.attend.thanks'
+      # Plays one of the declared 'attend-*' scenes at random (stage.json),
+      # then says the line. With none declared it just says the line.
       Hide-Tablet
+      $scenes = @(Get-SceneStates 'attend-')
+      $played = $false
+      if ($scenes.Count -gt 0) {
+        $pick = $scenes[(Get-Random -Maximum $scenes.Count)]
+        $played = Start-Scene $pick { $TxtStageLine.Text = T 'tablet.attend.thanks' }
+      }
+      if (-not $played) { $TxtStageLine.Text = T 'tablet.attend.thanks' }
     }
     'remove' { Invoke-RkUninstall }
   }
@@ -1349,6 +1438,7 @@ function Submit-Command {
     # Echoed locally so the operator sees that it left. It is NOT dressed up as
     # a server line - the server has not answered yet, and might not.
     Add-LogLines @('> ' + $text.Trim())
+    Add-RkCompleteHistory $text
     $TxtCommand.Text = ''
   } else {
     Add-LogLines @('> ' + $text.Trim() + '   [could not be queued]')
@@ -1418,7 +1508,7 @@ function Show-RkPanel {
   }
   try {
     $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName         = (Get-Command powershell).Source
+    $psi.FileName         = (Get-Command pwsh).Source
     $psi.Arguments        = ('-NoProfile -ExecutionPolicy Bypass -File "' + $entry + '" -Task panel')
     $psi.UseShellExecute  = $false
     $psi.CreateNoWindow   = $true
@@ -1440,6 +1530,27 @@ $TxtCommand.Add_KeyDown({
     param($s, $e)
     if ($e.Key -eq [System.Windows.Input.Key]::Return) { Submit-Command; $e.Handled = $true }
   })
+
+# COMPLETION ([R-NEW], ui\rk-complete.ps1). The grammar comes from the game
+# template; player names come from the roster as it stands at each keystroke.
+# Registered after the boxes' own Enter handlers on purpose: the completer works
+# in PreviewKeyDown, which runs first and swallows only the keys it used.
+# A failure here costs the list, never the window.
+$script:CmdSpec = $null
+try { $script:CmdSpec = Get-RkCommandSpec -Template $script:Game } catch { Write-RkTrace ('console: command spec failed: ' + $_.Exception.Message) }
+$script:CompleteContext = {
+  $names = @()
+  try {
+    if ($script:RosterReady -and (Get-RkRosterStatus -Roster $script:Roster).Available) { $names = @(Get-RkRosterNames -Roster $script:Roster) }
+  } catch { $names = @() }
+  @{ Spec = $script:CmdSpec; Players = $names }
+}
+if ($script:CmdSpec) {
+  try {
+    [void](Register-RkCompleter -Box $TxtCommand -Context $script:CompleteContext -Placement Top -ResourceHost $win)
+    [void](Register-RkCompleter -Box $TabletInput -Context $script:CompleteContext -Placement Bottom -ResourceHost $win)
+  } catch { Write-RkTrace ('console: completion not available: ' + $_.Exception.Message) }
+}
 
 # The first paint says "reading" and the first background read replaces it
 # about half a second later; -RenderTo reads synchronously below, because a
@@ -1651,6 +1762,98 @@ if ($RenderTo) {
 
   Write-Host ('rendered ' + $w + 'x' + $h + ' client (window ' + [int]$outerW + 'x' + [int]$outerH +
               ', chrome ' + [int]$chrome.Width + 'x' + [int]$chrome.Height + ') -> ' + $RenderTo)
+  exit 0
+}
+
+# -DriveKeys: the same window, SHOWN (a popup needs a real window under it),
+# with keys sent through the box's own handlers. What is printed is read back
+# from the controls - the ListBox's items, the popup's IsOpen, the box's text -
+# not from the completer's own bookkeeping, so it is what the screen holds.
+if (@($DriveKeys).Count -gt 0) {
+  # pwsh -File cannot pass an array, so one argument may carry the steps
+  # joined with '||'.
+  $DriveKeys = @($DriveKeys | ForEach-Object { $_ -split '\|\|' } | Where-Object { $_ })
+  function Wait-RkDrive([int]$ms = 0) {
+    $until = (Get-Date).AddMilliseconds($ms)
+    do {
+      $f = New-Object System.Windows.Threading.DispatcherFrame
+      [void]$win.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::ContextIdle, [action]{ $f.Continue = $false })
+      [System.Windows.Threading.Dispatcher]::PushFrame($f)
+      if ($ms -gt 0) { Start-Sleep -Milliseconds 20 }
+    } while ((Get-Date) -lt $until)
+  }
+  function Write-RkDrive([string]$step, $box) {
+    $st = $script:RkCompleters[$box]
+    $items = @()
+    $hint = ''
+    $open = $false
+    $sel = -1
+    $h = 0
+    if ($st) {
+      $open = [bool]$st.Popup.IsOpen
+      $items = @($st.List.Items | ForEach-Object { $_.Display })
+      $sel = $st.List.SelectedIndex
+      $hint = $(if ($st.Hint.Visibility -eq 'Visible') { $st.Hint.Text } else { '' })
+      $h = [int]$st.Popup.Child.ActualHeight
+    }
+    $shown = $(if ($open) { 'open h=' + $h } else { 'closed' })
+    Write-Host ('[drive] ' + $step.PadRight(18) + ' text=[' + $box.Text + '] popup=' + $shown +
+                $(if ($hint) { ' hint=[' + $hint + ']' } else { '' }) +
+                $(if ($open -and $items.Count) { ' sel=' + $sel + ' items=' + ($items -join ' ; ') } else { '' }))
+  }
+  $win.ShowActivated = $false
+  $win.Show()
+  Wait-RkDrive 300
+  # The roster lands on the window's timer normally; here nothing ticks.
+  $deadline = (Get-Date).AddSeconds(30)
+  while (-not $script:RosterReady -and (Get-Date) -lt $deadline) { Complete-RosterGather; Wait-RkDrive 100 }
+  Update-Console
+  Write-Host ('[drive] spec usages=' + @($script:CmdSpec.Usages).Count + ' players=' + ((& $script:CompleteContext).Players -join ',') +
+              ' boxEnabled=' + $TxtCommand.IsEnabled + ' rosterLog=' + $script:Roster.LogPath)
+  $box = $TxtCommand
+  [void]$box.Focus()
+  foreach ($step in $DriveKeys) {
+    if ($step -like 'type:*') {
+      foreach ($ch in $step.Substring(5).ToCharArray()) {
+        $box.Text = $box.Text + $ch
+        $box.CaretIndex = $box.Text.Length
+        Wait-RkDrive
+      }
+    } elseif ($step -like 'key:*') {
+      $parts = @($step.Substring(4) -split '\+')
+      $mods = [System.Windows.Input.ModifierKeys]::None
+      foreach ($m in $parts[0..($parts.Count - 2)]) {
+        if ($parts.Count -lt 2) { break }
+        switch ($m) { 'Shift' { $mods = $mods -bor 'Shift' } 'Ctrl' { $mods = $mods -bor 'Control' } 'Alt' { $mods = $mods -bor 'Alt' } }
+      }
+      $key = [System.Windows.Input.Key]$parts[-1]
+      $script:RkDriveModifiers = $mods
+      try {
+        $src = [System.Windows.PresentationSource]::FromVisual($box)
+        $ev = New-Object System.Windows.Input.KeyEventArgs([System.Windows.Input.Keyboard]::PrimaryDevice, $src, 0, $key)
+        $ev.RoutedEvent = [System.Windows.Input.Keyboard]::PreviewKeyDownEvent
+        $box.RaiseEvent($ev)
+        if (-not $ev.Handled) {
+          $ev2 = New-Object System.Windows.Input.KeyEventArgs([System.Windows.Input.Keyboard]::PrimaryDevice, $src, 0, $key)
+          $ev2.RoutedEvent = [System.Windows.Input.Keyboard]::KeyDownEvent
+          $box.RaiseEvent($ev2)
+        }
+      } finally { $script:RkDriveModifiers = $null }
+      Wait-RkDrive
+    } elseif ($step -like 'wait:*') {
+      Wait-RkDrive ([int]$step.Substring(5))
+    } elseif ($step -eq 'box:tablet') {
+      Show-Tablet 'command'
+      Wait-RkDrive 100
+      $box = $TabletInput
+      [void]$box.Focus()
+    }
+    Write-RkDrive $step $box
+  }
+  foreach ($f in @(Get-ChildItem -LiteralPath $QueueDir -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
+    Write-Host ('[drive] queued ' + $f.Name + ' = [' + ([System.IO.File]::ReadAllText($f.FullName)) + ']')
+  }
+  $win.Close()
   exit 0
 }
 

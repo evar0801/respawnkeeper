@@ -10,6 +10,6 @@ rem Starts no server. Safe to run twice - each step skips itself if done.
 rem The logic lives in harness\rk-finish-setup.ps1; this file only launches it.
 rem ============================================================
 title respawnkeeper - finish setup
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0harness\rk-finish-setup.ps1"
+pwsh -NoProfile -ExecutionPolicy Bypass -File "%~dp0harness\rk-finish-setup.ps1"
 echo.
 pause

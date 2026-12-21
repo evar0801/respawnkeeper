@@ -1,6 +1,6 @@
 # ============================================================
 # rk-diagnose.ps1 - Tier1 cause identification  (respawnkeeper stage 3, tier 1)
-# ASCII only (PS 5.1 decodes BOM-less .ps1 as ANSI).
+# Runs on PowerShell 7 (pwsh).
 #
 # THE WHOLE POINT ([R-006]): most crashes are the SAME mod failing the SAME way,
 # so the first tier must be a table lookup with NO language model in it. Paying
@@ -11,10 +11,14 @@
 # READ-ONLY. This script never writes to the server. It writes exactly one
 # file, <ServerDir>\respawnkeeper\diagnosis.json, and prints a summary.
 #
+# The one exception to "no model": when NOTHING matched and the owner turned it
+# on, lib\rk-jev.ps1 asks Jev which known cause the report looks like and the
+# answer goes into `jevHint`. It never changes the verdict or the action.
+#
 # Usage:
-#   powershell -File rk-diagnose.ps1 -ServerDir <dir>
-#   powershell -File rk-diagnose.ps1 -ServerDir <dir> -CrashReport <path>
-#   powershell -File rk-diagnose.ps1 -ServerDir <dir> -Since '2026-08-26 20:00'
+#   pwsh -File rk-diagnose.ps1 -ServerDir <dir>
+#   pwsh -File rk-diagnose.ps1 -ServerDir <dir> -CrashReport <path>
+#   pwsh -File rk-diagnose.ps1 -ServerDir <dir> -Since '2026-08-26 20:00'
 #
 # Exit codes:  0 = a rule matched   4 = no rule matched (escalate)   2 = usage
 # ============================================================
@@ -37,6 +41,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'lib\rk-common.ps1')
+. (Join-Path $PSScriptRoot 'lib\rk-jev.ps1')
 
 $ServerDir = Resolve-RkServerDir -Path $ServerDir -GamesDir $GamesDir
 $StateDir  = Get-RkStateDir -ServerDir $ServerDir
@@ -379,6 +384,19 @@ if ($primary) {
   $verdict.summary = 'No Tier1 rule matched. This is the Tier2/Tier3 case (or there is no crash report at all).'
 }
 
+# ---- Optional Jev hint (lib\rk-jev.ps1) -------------------------------------
+# Only when nothing matched, and only as a hint: action stays ESCALATE and
+# rk-repair.ps1 never reads this field. Off unless the owner turned it on.
+$verdict.jevHint = $(if ($primary) {
+  [ordered]@{ asked = $false; status = 'not-needed' }
+} else {
+  Get-RkJevHint -ServerDir $ServerDir -ReportText $reportText -Rules @($rules)
+})
+if ($verdict.jevHint.status -eq 'suggested') {
+  $verdict.summary += ' Jev hint (unverified): [' + $verdict.jevHint.ruleId + '] ' + $verdict.jevHint.title +
+                      ' (confidence ' + $verdict.jevHint.confidence + ').'
+}
+
 Write-RkJson -Path $OutFile -Object $verdict -Depth 10
 
 # ---- Human summary ----------------------------------------------------------
@@ -400,6 +418,11 @@ if ($RulesFile) {
   Say ('              A crash here is described, not classified - see the log tail below.')
 }
 Say ('matches     : ' + $matchesFound.Count)
+if ($verdict.jevHint.asked) {
+  Say ('jev hint    : ' + $verdict.jevHint.status +
+       $(if ($verdict.jevHint.ruleId) { ' [' + $verdict.jevHint.ruleId + '] confidence ' + $verdict.jevHint.confidence } else { '' }) +
+       $(if ($verdict.jevHint.note) { ' - ' + $verdict.jevHint.note } else { '' }))
+}
 Say ''
 if ($primary) {
   Say ('VERDICT     : ' + $verdict.summary)

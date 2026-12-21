@@ -2,7 +2,7 @@
 # 31 colours, median cut - deterministic, so re-importing the same
 # source reproduces this file exactly.
 #
-# source: harness/ui/stage/art/belka-rail.hand.png
+# source: art\belka-rail.hand.png
 # made by: rk-import-art.ps1 -Width 260 -Colors 32 -Scaling nearest
 #
 # TO MAKE PART OF THIS THE STATUS LIGHT: change those characters to *

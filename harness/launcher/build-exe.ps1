@@ -1,5 +1,5 @@
 # ============================================================
-# build-exe.ps1 - build respawnkeeper.exe. ASCII only (PS 5.1 safe).
+# build-exe.ps1 - build respawnkeeper.exe. Runs on PowerShell 7 (pwsh).
 #
 # Uses the C# compiler that SHIPS INSIDE WINDOWS
 # (C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe), so:
@@ -11,8 +11,8 @@
 # The icon is drawn here rather than shipped as a binary asset, for the same
 # reason: nothing opaque enters the repository.
 #
-#   powershell -File harness\launcher\build-exe.ps1
-#   powershell -File harness\launcher\build-exe.ps1 -Verify   # build, then run -CheckOnly through it
+#   pwsh -File harness\launcher\build-exe.ps1
+#   pwsh -File harness\launcher\build-exe.ps1 -Verify   # build, then run -CheckOnly through it
 # ============================================================
 
 param(

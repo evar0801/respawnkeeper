@@ -1,6 +1,6 @@
 # ============================================================
 # escalate-claude.ps1 - Tier2/Tier3 escalation hook (OPT-IN, off by default)
-# ASCII only (PS 5.1 decodes BOM-less .ps1 as ANSI).
+# Runs on PowerShell 7 (pwsh).
 #
 # Called by respawnkeeper.ps1 ONLY when Tier1's rule table had no match, and
 # ONLY while the server is stopped. Enable it by setting, in
@@ -52,7 +52,7 @@ try {
   if ($prof.model.apiKeyEnv) { $ApiKeyEnv    = [string]$prof.model.apiKeyEnv }
   if ((-not $Model) -and $prof.model.name) { $Model = [string]$prof.model.name }
 } catch {}
-if (-not $Model) { $Model = 'claude-opus-5' }
+if (-not $Model) { $Model = 'claude-opus-5-6' }
 
 $ErrorActionPreference = 'Continue'
 $HookDir  = $PSScriptRoot
@@ -116,7 +116,7 @@ function BashPath([string]$p) {
   return $q
 }
 
-$cmd = "export PYTHONUTF8=1; cat '" + (BashPath $Prompt) + "' | claude -p --model $Model --dangerously-skip-permissions > '" + (BashPath $OutLog) + "' 2>&1"
+$cmd = "export PYTHONUTF8=1; cat '" + (BashPath $Prompt) + "' | claude -p --model $Model --effort high --dangerously-skip-permissions > '" + (BashPath $OutLog) + "' 2>&1"
 
 $psi = New-Object System.Diagnostics.ProcessStartInfo
 $psi.FileName = $BashExe

@@ -1,6 +1,6 @@
 # ============================================================
 # rk-logscan.ps1 - the daily static read of the logs
-# ASCII only (PS 5.1 decodes BOM-less .ps1 as ANSI).
+# Runs on PowerShell 7 (pwsh).
 #
 # WHAT THIS IS FOR. Crashes announce themselves. The problems that do not - a
 # data file that silently failed to parse, a script calling an API that was
@@ -19,8 +19,8 @@
 # rules\logscan-rules.psd1 only decide where in the report something is printed.
 #
 # Usage:
-#   powershell -File rk-logscan.ps1 -ServerDir <dir>
-#   powershell -File rk-logscan.ps1 -ServerDir <dir> -SinceHours 48
+#   pwsh -File rk-logscan.ps1 -ServerDir <dir>
+#   pwsh -File rk-logscan.ps1 -ServerDir <dir> -SinceHours 48
 # ============================================================
 
 param(
@@ -106,7 +106,7 @@ function ConvertFrom-LogBytes([byte[]]$bytes) {
   # The test is decisive: decode as UTF-8 and look for U+FFFD. Valid UTF-8 never
   # produces one; a mis-decode almost always does.
   $text = [System.Text.Encoding]::UTF8.GetString($bytes)
-  if ($text.IndexOf([char]0xFFFD) -ge 0) { $text = [System.Text.Encoding]::Default.GetString($bytes) }
+  if ($text.IndexOf([char]0xFFFD) -ge 0) { $text = [System.Text.Encoding]::GetEncoding([System.Globalization.CultureInfo]::CurrentCulture.TextInfo.ANSICodePage).GetString($bytes) }
   # A BOM survives the decode as U+FEFF and glues itself to the first line, which
   # then normalises to a DIFFERENT signature than every identical line after it.
   # PowerShell's own Set-Content -Encoding UTF8 writes one, so this is not a
@@ -335,10 +335,9 @@ $unknown = @($rows | Where-Object { $_.class -eq 'unknown' })
 $benign  = @($rows | Where-Object { $_.class -eq 'benign' })
 
 # ---- Report -----------------------------------------------------------------
-# Japanese wording lives in rules\logscan-report.ja.json, NOT here: PS 5.1 reads
-# a BOM-less .ps1 as ANSI, so non-ASCII in this file breaks the parser outright
-# (learned the hard way while writing this very script - see
-# the project notes (powershell51-gotchas)). -Encoding UTF8 makes the decode explicit.
+# Japanese wording lives in rules\logscan-report.ja.json so it is in one place
+# (it moved there under PS 5.1, which read a BOM-less .ps1 as ANSI -
+# knowledge\失敗と教訓\この実装で踏んだPowerShell_5.1の罠4件.md). -Encoding UTF8 makes the decode explicit.
 $strFile = Join-Path $PSScriptRoot 'rules\logscan-report.ja.json'
 $S = $null
 try { $S = Get-Content -LiteralPath $strFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch {}

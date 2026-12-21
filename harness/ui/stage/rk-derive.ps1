@@ -1,12 +1,12 @@
 # ============================================================
 # rk-derive.ps1 - make a new frame out of an existing one by a DECLARED
-# substitution, and write it as a row diff. ASCII only (PS 5.1 decodes a
-# BOM-less .ps1 as ANSI).
+# substitution, and write it as a row diff. Runs on PowerShell 7
+# (pwsh).
 #
 # WHY THIS EXISTS. rk-import-art.ps1 turns one picture into one frame. An
 # animation needs several, and the pictures for them do not exist: a second
 # generation of the same character is a different character (see
-# the image-generation notes), and hand-drawing
+# the image-generation notes/手順/同じキャラで表情違いを作るにはinpaintしかない.md), and hand-drawing
 # every frame is the work this whole pipeline is trying to make optional.
 #
 # But a great many frames are not new drawings at all. They are the SAME drawing
@@ -28,9 +28,9 @@
 #   - touch '*' or '+' (the state colour) unless you name them explicitly:
 #     those are the status readout, not decoration
 #
-#   powershell -File rk-derive.ps1 -File art\belka.rkspr -Base idle.0 `
+#   pwsh -File rk-derive.ps1 -File art\belka.rkspr -Base idle.0 `
 #              -Name idle.1 -Map "G=S" -Rows 40-70
-#   powershell -File rk-derive.ps1 -File art\belka.rkspr -Base idle.0 `
+#   pwsh -File rk-derive.ps1 -File art\belka.rkspr -Base idle.0 `
 #              -Name sleep.0 -Map "G=S,H=S" -Force
 # ============================================================
 

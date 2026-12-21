@@ -1,6 +1,6 @@
 # ============================================================
 # Palworld dedicated server
-# ASCII only. Data only.
+# Data only.
 #
 # LAYOUT VERIFIED 2026-08-27 against the real install at C:\Servers\palworld:
 #   palserver\PalServer.exe

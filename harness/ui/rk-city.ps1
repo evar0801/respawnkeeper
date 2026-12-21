@@ -1,6 +1,6 @@
 # ============================================================
-# rk-city.ps1 - the skyline behind the panel. ASCII only (PS 5.1 decodes
-# BOM-less .ps1 as ANSI).
+# rk-city.ps1 - the skyline behind the panel. Runs on PowerShell 7
+# (pwsh).
 #
 # WHY A CITY. [R-043] said nothing in this window may move, because a readout
 # that fights its reader is a costume. The keeper was allowed in as an instance

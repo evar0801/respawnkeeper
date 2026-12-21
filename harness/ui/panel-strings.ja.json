@@ -1,5 +1,5 @@
 {
-  "_comment": "Japanese shown by rk-panel.ps1. It lives here and not in the .ps1 because PS 5.1 decodes a BOM-less .ps1 as ANSI, and one Japanese character in a script file breaks the parser. Same reason as rules/logscan-report.ja.json.",
+  "_comment": "(Since 2026-10-16 this runs on pwsh 7, which reads UTF-8, so the 5.1 reason below no longer applies; the file stays so the wording lives in one place and can fall back to English - [R-111].) Japanese shown by rk-panel.ps1. It lives here and not in the .ps1 because PS 5.1 decodes a BOM-less .ps1 as ANSI, and one Japanese character in a script file breaks the parser. Same reason as rules/logscan-report.ja.json.",
   "state": {
     "running": "稼働中",
     "stopped": "停止",

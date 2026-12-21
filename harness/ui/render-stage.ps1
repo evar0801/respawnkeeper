@@ -1,6 +1,6 @@
 # ============================================================
 # render-stage.ps1 - draw the stage to a PNG without showing a window.
-# ASCII only (PS 5.1 decodes a BOM-less .ps1 as ANSI).
+# Runs on PowerShell 7 (pwsh).
 #
 # The stage is the part an artist iterates on, so it gets its own offscreen
 # renderer rather than being visible only inside the console window. One column
@@ -8,8 +8,8 @@
 # state at once - a keeper who stands correctly while running and sinks into the
 # floor when halted is exactly the bug a single-state preview hides.
 #
-#   powershell -STA -File harness\ui\render-stage.ps1
-#   powershell -STA -File harness\ui\render-stage.ps1 -Tick 9
+#   pwsh -STA -File harness\ui\render-stage.ps1
+#   pwsh -STA -File harness\ui\render-stage.ps1 -Tick 9
 # ============================================================
 
 param(

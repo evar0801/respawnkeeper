@@ -18,6 +18,8 @@
 - 最新 crash-report: `{{CRASH_REPORT}}`
 - **Tier1 の診断結果（JSON）**: `{{DIAGNOSIS_FILE}}` — `allMatches` が空か、`action` が `ESCALATE`。
   ここに「何を試して一致しなかったか」が全部入っている。**まずこれを読む。**
+  `jevHint` の `status` が `suggested` なら、別のモデル（Jev）が「表のこの原因に近い」と見当を付けている。
+  **見当であって根拠ではない。** crash-report で確かめてから使う（外れていたら無視してよい）。
 - 直近ログ: `{{SERVER_DIR}}\logs\latest.log` と `logs\debug.log`
 - これまでの履歴: `{{STATE_DIR}}\watchdog.log` / `{{STATE_DIR}}\repair.log`
 

@@ -1,6 +1,6 @@
 # ============================================================
 # rk-rough.ps1 - take the newest rough Eva drew and hand it to the model.
-# ASCII only (PS 5.1 decodes a BOM-less .ps1 as ANSI).
+# Runs on PowerShell 7 (pwsh).
 #
 # WHY THIS EXISTS (Eva, 2026-09-14): "the folder is in Pictures and under
 # the workspace and going back and forth is a pain. Seriously annoying."
@@ -9,9 +9,8 @@
 # in it, and this script is what those buttons call.
 #
 # ---- IMPORTANT: WHY THE FOLDER NAMES ARE NOT IN THIS FILE ---------------------------
-# Eva also asked for the folders to be named in Japanese. A .ps1 and a .cmd in
-# this project must be ASCII (PS 5.1 reads a BOM-less .ps1 as ANSI; cmd.exe
-# reads a .bat in the console codepage - the project notes (bat-encoding-and-paren-traps)).
+# the operator also asked for the folders to be named in Japanese. A .cmd in this
+# project must be ASCII (cmd.exe reads a .bat in the console codepage - knowledge/失敗と教訓/batはASCII+CRLFで書く・括弧を含むパスをifブロック内で％VAR％展開しない.md).
 # So the folders carry a NUMBER for the machine and Japanese for the person:
 #
 #     0_...  the reference, do not touch

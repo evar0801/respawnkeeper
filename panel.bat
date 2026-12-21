@@ -15,6 +15,6 @@ rem It is written once now.
 rem ============================================================
 title respawnkeeper
 
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0harness\rk-entry.ps1" -Task panel
+pwsh -NoProfile -ExecutionPolicy Bypass -File "%~dp0harness\rk-entry.ps1" -Task panel
 
 if errorlevel 1 pause

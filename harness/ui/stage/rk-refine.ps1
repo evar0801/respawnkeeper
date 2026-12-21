@@ -1,6 +1,6 @@
 # ============================================================
 # rk-refine.ps1 - hand the picture we already have back to the model and ask for
-# a light pass over it. ASCII only (PS 5.1 decodes a BOM-less .ps1 as ANSI).
+# a light pass over it. Runs on PowerShell 7 (pwsh).
 #
 # WHY THIS EXISTS. Everything else in this folder can change a colour, a
 # rectangle or a size. None of it can change a DRAWING - it cannot put folds in
@@ -24,8 +24,8 @@
 # returned untouched. That is how a face gets sharpened without risking the pose,
 # and how a hand-drawn correction gets blended in instead of pasted on.
 #
-#   powershell -File rk-refine.ps1 -In art\belka.png -Out belka_refined
-#   powershell -File rk-refine.ps1 -In art\belka.png -Mask face.png -Denoise 0.5 -Out face_fix
+#   pwsh -File rk-refine.ps1 -In art\belka.png -Out belka_refined
+#   pwsh -File rk-refine.ps1 -In art\belka.png -Mask face.png -Denoise 0.5 -Out face_fix
 #
 # It waits for the file and prints where it landed. Nothing is imported: look
 # first, then run build-belka.ps1 against the one you kept.

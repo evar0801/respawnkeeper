@@ -1,6 +1,6 @@
 # ============================================================
 # rk-newgame.ps1 - write a game template for a folder nobody has a template for
-# ASCII only (PS 5.1 decodes BOM-less .ps1 as ANSI).
+# Runs on PowerShell 7 (pwsh).
 #
 # HOW IT WORKS. It takes an inventory of the folder - executables, launch
 # scripts, config files, log folders, save folders - hands that inventory to the
@@ -22,14 +22,14 @@
 #   - overwrite an existing template
 #
 # Usage:
-#   powershell -File rk-newgame.ps1 -ServerDir <dir>
-#   powershell -File rk-newgame.ps1 -ServerDir <dir> -Id mygame -DryRun
+#   pwsh -File rk-newgame.ps1 -ServerDir <dir>
+#   pwsh -File rk-newgame.ps1 -ServerDir <dir> -Id mygame -DryRun
 # ============================================================
 
 param(
   [Parameter(Mandatory)][string]$ServerDir,
   [string]$Id = '',
-  [string]$Model = 'claude-opus-5',
+  [string]$Model = 'claude-opus-5-6',
   [string]$BashExe = 'C:\Program Files\Git\bin\bash.exe',
   [int]$TimeoutMin = 10,
   [switch]$DryRun,

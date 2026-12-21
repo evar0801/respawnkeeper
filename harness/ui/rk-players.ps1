@@ -1,6 +1,6 @@
 # ============================================================
 # rk-players.ps1 - who is on the server right now.
-# ASCII only (PS 5.1 decodes a BOM-less .ps1 as ANSI).
+# Runs on PowerShell 7 (pwsh).
 #
 # WHY THIS IS NOT A ONE-LINE GREP OF latest.log. Log4j rolls the file at
 # midnight, so latest.log holds TODAY only. A player who logged in at 22:00 and

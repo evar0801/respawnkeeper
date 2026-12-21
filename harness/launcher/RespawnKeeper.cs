@@ -72,7 +72,7 @@ internal static class RespawnKeeper
             psArgs.Append(" \"").Append(args[0].TrimEnd('"')).Append('"');
         }
 
-        ProcessStartInfo psi = new ProcessStartInfo("powershell.exe", psArgs.ToString());
+        ProcessStartInfo psi = new ProcessStartInfo("pwsh.exe", psArgs.ToString());
         psi.WorkingDirectory = exeDir;
         if (console)
         {
@@ -103,7 +103,7 @@ internal static class RespawnKeeper
         }
         catch (Exception ex)
         {
-            Fail("respawnkeeper\n\nCould not start powershell.exe:\n" + ex.Message);
+            Fail("respawnkeeper\n\nCould not start pwsh.exe:\n" + ex.Message);
             return 3;
         }
     }

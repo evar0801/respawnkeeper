@@ -212,6 +212,52 @@
 
 
 
+    <!-- Tertiary: the maintenance row. DESIGN.md builds hierarchy out of
+         density alone (size, spacing, ink), and ten buttons of one weight on
+         one card had none - the eye had nothing to land on before reading every
+         label. The row above is what you do to a server you are watching; this
+         one is done to a server that is usually standing still, so it drops its
+         fill and its ink goes to InkMuted. Same height, same template, same
+         press colour - only quieter until it is pointed at. 2026-11-14 [R-119]. -->
+    <Style x:Key="BtnTertiary" TargetType="Button" BasedOn="{StaticResource BtnSecondary}">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Foreground" Value="{StaticResource InkMuted}"/>
+      <!-- Its own template because BtnSecondary's disabled trigger fills the
+           box (#191918): on a hollow button that made the DISABLED one the
+           heaviest thing in the row, the exact inversion this style exists to
+           remove. Disabled stays hollow and only the ink drops. Hover takes
+           Surface2 - a theme token - rather than a raw grey. -->
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="bd" CornerRadius="{StaticResource RadBtn}"
+                    Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                                Margin="{TemplateBinding Padding}"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource HairlineStrong}"/>
+                <Setter TargetName="bd" Property="Background" Value="{StaticResource Surface2}"/>
+                <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="bd" Property="Background"  Value="{StaticResource EyeIris}"/>
+                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource EyeGlow}"/>
+                <Setter Property="Foreground" Value="{StaticResource EyeInk}"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Foreground" Value="{StaticResource InkSubtle}"/>
+                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Hairline}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
     <Style x:Key="Eyebrow" TargetType="TextBlock">
       <Setter Property="FontFamily" Value="{StaticResource Body}"/>
       <Setter Property="FontSize" Value="12"/>
@@ -318,16 +364,16 @@
                  is the morning lap (warn, clean stop, read the logs, start
                  again) asked for now, and a seventh button on the row above
                  is what runs a card off its edge. -->
-            <Button x:Name="BtnRestart" Content="メンテ再起動" Style="{StaticResource BtnSecondary}" Margin="0,0,8,8"
+            <Button x:Name="BtnRestart" Content="メンテ再起動" Style="{StaticResource BtnTertiary}" Margin="0,0,8,8"
                     Tag="{Binding}" IsEnabled="{Binding CanRestart}"/>
-            <Button x:Name="BtnQuar"   Content="隔離したもの" Style="{StaticResource BtnSecondary}" Margin="0,0,8,8" Tag="{Binding}"/>
-            <Button x:Name="BtnScan"   Content="点検"                         Style="{StaticResource BtnSecondary}" Margin="0,0,8,8" Tag="{Binding}"/>
-            <Button x:Name="BtnPolicy" Content="方針"                         Style="{StaticResource BtnSecondary}" Margin="0,0,8,8" Tag="{Binding}"/>
+            <Button x:Name="BtnQuar"   Content="隔離したもの" Style="{StaticResource BtnTertiary}" Margin="0,0,8,8" Tag="{Binding}"/>
+            <Button x:Name="BtnScan"   Content="点検"                         Style="{StaticResource BtnTertiary}" Margin="0,0,8,8" Tag="{Binding}"/>
+            <Button x:Name="BtnPolicy" Content="方針"                         Style="{StaticResource BtnTertiary}" Margin="0,0,8,8" Tag="{Binding}"/>
             <!-- The card's title is the folder name unless profile.json says
                  otherwise, and until now nothing could say otherwise from in
                  here. Two of Eva's three servers are called "server", which is
                  what a folder gets called and not what a thing gets called. -->
-            <Button x:Name="BtnName"   Content="名前"                         Style="{StaticResource BtnSecondary}" Margin="0,0,8,8" Tag="{Binding}"/>
+            <Button x:Name="BtnName"   Content="名前"                         Style="{StaticResource BtnTertiary}" Margin="0,0,8,8" Tag="{Binding}"/>
           </WrapPanel>
         </Grid>
       </Border>

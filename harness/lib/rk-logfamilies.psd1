@@ -1,6 +1,6 @@
 # ============================================================
 # rk-logfamilies.psd1 - where a game's log is, guessed from what BUILT it.
-# ASCII only. Data only.
+# Data only.
 #
 # WHY THIS FILE EXISTS (Eva, 2026-09-14):
 #   "games differ in how they emit logs, where their directories are, what

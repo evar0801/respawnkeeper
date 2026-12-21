@@ -1,6 +1,6 @@
 # ============================================================
 # respawnkeeper Tier1 crash rule table - VALHEIM  (LLM-FREE)
-# ASCII only (PS 5.1 parses BOM-less .ps1/.psd1 as ANSI).
+# Runs on PowerShell 7 (pwsh).
 #
 # Loaded with Import-PowerShellDataFile by rk-diagnose.ps1. Data only - no code.
 #

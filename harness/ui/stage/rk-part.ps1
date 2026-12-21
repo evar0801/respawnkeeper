@@ -1,6 +1,6 @@
 # ============================================================
 # rk-part.ps1 - a PART, drawn on its own layer, comes back as a PART.
-# ASCII only (PS 5.1 decodes a BOM-less .ps1 as ANSI).
+# Runs on PowerShell 7 (pwsh).
 #
 # Eva, 2026-09-14: "I will draw the whole picture as a rough myself, and then
 # draw roughs of the parts the animation needs. Can it output a part?"
@@ -140,7 +140,7 @@ if (-not (Test-Path -LiteralPath $dest -PathType Leaf)) { throw ('the part did n
 # The word in the file name is built from code points, because this file has
 # to be ASCII and the name still has to be readable to the person opening
 # the folder. U+5168 U+4F53 = 'the whole picture'.
-$WHOLE = [string]([char]0x5168) + [string]([char]0x4F53)
+$WHOLE = '全体'
 $whole = Join-Path $outDir ($baseName + '_' + $WHOLE + '_' + (Get-Date -Format 'MMdd-HHmm') + '.png')
 Move-Item -LiteralPath $made[0].FullName -Destination $whole -Force
 

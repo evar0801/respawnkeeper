@@ -1,6 +1,6 @@
 # ============================================================
 # respawnkeeper - shared helpers (dot-sourced; defines functions only)
-# ASCII only (PS 5.1 decodes BOM-less .ps1 as ANSI; non-ASCII breaks the parser).
+# Runs on PowerShell 7 (pwsh).
 #
 # Dot-source with:  . (Join-Path $PSScriptRoot 'lib\rk-common.ps1')
 # Nothing in here writes to the server. Read-only + state-dir writes only.
@@ -113,12 +113,123 @@ function Get-RkServerPort {
           if ($m -and $m.Matches.Count -gt 0) { return [int]$m.Matches[0].Groups[1].Value }
         } catch {}
       }
+      # 7 Days to Die: <property name="ServerPort" value="26900"/>
+      $xmlPort = Get-RkSettingsProperty -ServerDir $ServerDir -Template $Template -Name 'ServerPort'
+      $xmlN = 0
+      if ($xmlPort -and [int]::TryParse($xmlPort, [ref]$xmlN) -and ($xmlN -gt 0)) { return $xmlN }
     }
   }
   $literal = 0
   try { if ($Template.process.port) { $literal = [int]$Template.process.port } } catch { $literal = 0 }
   if ($literal -gt 0 -and $literal -le 65535) { return $literal }
   return 0
+}
+
+function Get-RkSettingsProperty {
+  # One value out of an XML settings file written as
+  # <property name="X" value="Y"/>, or $null. The anchor at the start of the line
+  # is what skips a property somebody commented out.
+  param(
+    [Parameter(Mandatory)][string]$ServerDir,
+    $Template = $null,
+    [Parameter(Mandatory)][string]$Name
+  )
+  $settings = ''
+  try { $settings = [string]$Template.paths.settingsFile } catch { $settings = '' }
+  if (-not $settings) { return $null }
+  $f = Join-Path $ServerDir $settings
+  if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { return $null }
+  try {
+    $text = [System.IO.File]::ReadAllText($f)
+    $m = [regex]::Match($text, ('(?m)^\s*<property\s+name="' + [regex]::Escape($Name) + '"\s+value="([^"]*)"'))
+    if ($m.Success) { return $m.Groups[1].Value }
+  } catch {}
+  return $null
+}
+
+function Get-RkTelnetEndpoint {
+  # Where this server's local console listens: @{ port; passwordSet }. port 0
+  # means unknown. The settings file wins over the template for the same reason
+  # it does in Get-RkServerPort: it is the value the server reads at startup.
+  #
+  # passwordSet is a yes/no and the password itself is never returned. An empty
+  # password is also what keeps the console on loopback (measured [R-114追記]),
+  # so a server with one set is a different shape: this code connects to
+  # 127.0.0.1 only and has no login step, and the caller stands down.
+  param([Parameter(Mandatory)][string]$ServerDir, $Template = $null)
+  $port = 0
+  $v = Get-RkSettingsProperty -ServerDir $ServerDir -Template $Template -Name 'TelnetPort'
+  if ($v) { [void][int]::TryParse($v, [ref]$port) }
+  if ($port -le 0) {
+    try { if ($Template.process.telnetPort) { $port = [int]$Template.process.telnetPort } } catch { $port = 0 }
+  }
+  $pw = Get-RkSettingsProperty -ServerDir $ServerDir -Template $Template -Name 'TelnetPassword'
+  return @{ port = $port; passwordSet = [bool]$pw }
+}
+
+function Invoke-RkTelnet {
+  # Sends lines to a server's local telnet console and returns what came back:
+  # @{ ok; reply; error }. Loopback only, on purpose - nothing here can reach
+  # another machine. ok means the lines were written, not that they were obeyed.
+  #
+  # -NoExit is for 'shutdown': the server is closing this connection itself, and
+  # writing 'exit' into that race only earns an EXC line in its log. For anything
+  # else the polite 'exit' is what keeps that line out (three such EXC in the
+  # real logs came from clients that just hung up).
+  param(
+    [Parameter(Mandatory)][int]$Port,
+    [Parameter(Mandatory)][string[]]$Commands,
+    [int]$ConnectTimeoutMs = 3000,
+    [int]$ReplyWaitMs = 1500,
+    [switch]$NoExit
+  )
+  $res = @{ ok = $false; reply = ''; error = '' }
+  if ($Port -le 0) { $res.error = 'the telnet port is unknown'; return $res }
+  $client = New-Object System.Net.Sockets.TcpClient
+  try {
+    $ar = $client.BeginConnect('127.0.0.1', $Port, $null, $null)
+    if (-not $ar.AsyncWaitHandle.WaitOne($ConnectTimeoutMs)) {
+      $res.error = ('nothing answered on 127.0.0.1:' + $Port + ' within ' + $ConnectTimeoutMs + ' ms')
+      return $res
+    }
+    $client.EndConnect($ar)
+    $stream = $client.GetStream()
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    $buf = New-Object byte[] 65536
+    $sb = New-Object System.Text.StringBuilder
+    $drain = {
+      param([int]$WaitMs)
+      $until = (Get-Date).AddMilliseconds($WaitMs)
+      while ((Get-Date) -lt $until) {
+        if ($stream.DataAvailable) {
+          $n = $stream.Read($buf, 0, $buf.Length)
+          if ($n -le 0) { break }
+          [void]$sb.Append($utf8.GetString($buf, 0, $n))
+        } else { Start-Sleep -Milliseconds 50 }
+      }
+    }
+    & $drain 500        # the banner, before the first command
+    foreach ($c in $Commands) {
+      $bytes = $utf8.GetBytes($c + "`n")
+      $stream.Write($bytes, 0, $bytes.Length)
+      $stream.Flush()
+      & $drain $ReplyWaitMs
+    }
+    $res.ok = $true
+    if (-not $NoExit) {
+      $bytes = $utf8.GetBytes("exit`n")
+      $stream.Write($bytes, 0, $bytes.Length)
+      $stream.Flush()
+    }
+  } catch {
+    # Lines already written stay written: a server that is shutting down drops
+    # the connection, and that is the success case for 'shutdown'.
+    $res.error = $_.Exception.Message
+  } finally {
+    $res.reply = $(if ($sb) { $sb.ToString() } else { '' })
+    try { $client.Close() } catch {}
+  }
+  return $res
 }
 
 function Get-RkPortProtocol {
@@ -756,13 +867,58 @@ function Test-RkOwnCopyExists {
   return $false
 }
 
+# servers.json sits at the repository root, two levels above this file. A script
+# variable rather than a literal so the self-test can point it at a sandbox.
+$script:RkRegistryFile      = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'servers.json'
+$script:RkReplicaRootsCache = $null
+
+function Get-RkReplicaRoots {
+  # Folders servers.json declares as holding verification copies. An executable
+  # under one of them is never the real server of a ServerDir outside it.
+  #
+  # WHY IT IS A DECLARATION ([R-115], 2026-11-02). A copy of Valheim under
+  # valheim-work\docs\research\_verify*\server made the real server ABORT at
+  # start (watchdog.log 2026-10-21 06:36), and the obvious fix is "foreign if the
+  # exe is not under a registered server". That is wrong on this machine: the real
+  # valheim_server.exe lives in the Steam folder, outside every registered path,
+  # so the rule would call a RUNNING real server foreign and open the safety gate.
+  # Only a place somebody named can prove a negative; "not where I expected" can't.
+  #
+  # Read per call, cached on the file's timestamp: ownership runs every few
+  # seconds, and the panel lives long enough to see the file change.
+  $stamp = 0
+  try { $stamp = (Get-Item -LiteralPath $script:RkRegistryFile -ErrorAction Stop).LastWriteTimeUtc.Ticks } catch { return @() }
+  if ($script:RkReplicaRootsCache -and ($script:RkReplicaRootsCache.stamp -eq $stamp)) {
+    return @($script:RkReplicaRootsCache.roots)
+  }
+  $reg = Read-RkJson -Path $script:RkRegistryFile
+  $roots = @()
+  if ($reg -and $reg.replicaRoots) { $roots = @($reg.replicaRoots | ForEach-Object { [string]$_ } | Where-Object { $_ }) }
+  $script:RkReplicaRootsCache = @{ stamp = $stamp; roots = $roots }
+  return @($roots)
+}
+
+function Get-RkReplicaRootOf {
+  # The declared replica root holding $Path, or ''.
+  param([string]$Path)
+  if (-not $Path) { return '' }
+  foreach ($root in (Get-RkReplicaRoots)) {
+    if (Test-RkPathUnder -Path $Path -Root $root) { return [string]$root }
+  }
+  return ''
+}
+
 function Get-RkProcessOwnership {
   # @{ verdict = 'owned' | 'foreign' | 'unknown'; how; detail; exePath }
   #   owned   - this process belongs to THIS ServerDir. Use it as evidence.
   #   foreign - it provably belongs to a DIFFERENT install. NOT evidence here.
   #   unknown - we could not tell. Callers must still treat it as alive.
   # 'how' names the method that decided, so the reason line can say it:
+  #   command-line     - process.commandLinePath, for one install that several
+  #                      configurations share. Asked first when a template sets it
   #   exe-path         - Win32_Process.ExecutablePath, the strong test
+  #   replica-root     - the exe sits in a folder servers.json declares as
+  #                      holding verification copies (Get-RkReplicaRoots)
   #   loader-signature - the Minecraft fallback (loader path + version on the
   #                      command line); cannot separate two servers on the
   #                      identical loader version, which is why it is second.
@@ -774,6 +930,33 @@ function Get-RkProcessOwnership {
   )
   $res = @{ verdict = 'unknown'; how = 'none'; detail = ''; exePath = '' }
   if ($ProcessId -le 0) { $res.detail = 'no pid to inspect'; return $res }
+
+  # (0) SAME EXECUTABLE, DIFFERENT CONFIGURATION ([R-116]). 7 Days to Die's vanilla,
+  # modded and throwaway test servers are all one server\7DaysToDieServer.exe, so a
+  # name or a path says nothing: a test boot would read as the real server being
+  # alive after the real server had died. The configuration file it was started
+  # with is the identity, compared as a resolved path so a copy of the file in a
+  # sandbox is a different server. An unreadable command line decides nothing and
+  # falls through, which keeps the process counted alive.
+  $cfgRel = ''
+  try { $cfgRel = [string]$Template.process.commandLinePath } catch { $cfgRel = '' }
+  if ($cfgRel) {
+    $want = [System.IO.Path]::GetFullPath((Join-Path $ServerDir $cfgRel))
+    $cf = Get-RkProcessFacts -ProcessId $ProcessId -NeedCommandLine
+    if ($cf -and $cf.cmdKnown) {
+      $res.exePath = [string]$cf.exePath
+      $res.how = 'command-line'
+      if (([string]$cf.commandLine).IndexOf($want, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+        $res.verdict = 'owned'
+        $res.detail  = 'its command line names this configuration (' + $want + ')'
+      } else {
+        $res.verdict = 'foreign'
+        $res.detail  = 'its command line does not name this configuration (' + $want + ')'
+      }
+      return $res
+    }
+  }
+
   # The executable path first, WITHOUT the command line: Get-Process answers
   # that in 12-34 ms and it settles every non-Minecraft server. The command
   # line (CIM, 300-500 ms, then cached) is fetched only when the path test
@@ -788,6 +971,16 @@ function Get-RkProcessOwnership {
     $res.verdict = 'owned'
     $res.how     = 'exe-path'
     $res.detail  = 'its executable is inside this server folder (' + $res.exePath + ')'
+    return $res
+  }
+
+  # (1b) A DECLARED VERIFICATION COPY. After (1) on purpose: a replica supervised
+  # in its own right is ServerDir-inside-a-root, and (1) has already said owned.
+  $replicaRoot = Get-RkReplicaRootOf -Path $res.exePath
+  if ($replicaRoot) {
+    $res.verdict = 'foreign'
+    $res.how     = 'replica-root'
+    $res.detail  = ('its executable is in a declared replica folder (' + $res.exePath + ' under ' + $replicaRoot + ')')
     return $res
   }
 
@@ -1459,12 +1652,21 @@ function Get-RkShutdownEvidence {
     $jvmGlob = [string]$Template.paths.jvmCrashGlob
     if ($Template.evidence.cleanShutdown) { $reClean = [string]$Template.evidence.cleanShutdown }
     if ($Template.evidence.exception)     { $reException = [string]$Template.evidence.exception }
+    # How far back the shutdown sequence sits is a fact about the game. A Unity
+    # server prints 360 lines of memory statistics AFTER OnApplicationQuit, so 60
+    # lines read a clean stop as 'unknown' in all eight real 7DTD logs ([R-116]).
+    if ($Template.evidence.tailLines) { $TailLines = [int]$Template.evidence.tailLines }
   }
   # Both of these are the template's answer now, resolved in one place each
   # (Get-RkCrashDirs / Get-RkLogFile) instead of being rebuilt from a hardcoded
   # Minecraft relative path here.
   $crashDirs = @(Get-RkCrashDirs -ServerDir $ServerDir -Template $Template)
   $logPath   = Get-RkLogFile -ServerDir $ServerDir -Template $Template
+  # A LOG FROM BEFORE THIS RUN SAYS NOTHING ABOUT THIS RUN ([R-116]). A game that
+  # names its log per launch leaves the previous run's file as the newest match
+  # when this run fails before writing one - and the clean stop at the end of that
+  # file would then read as a person stopping THIS run, so nothing comes back up.
+  if ($logPath -and ((Get-Item -LiteralPath $logPath -ErrorAction SilentlyContinue).LastWriteTime -lt $Since)) { $logPath = $null }
 
   foreach ($d in $crashDirs) {
     $r = Get-ChildItem -LiteralPath $d -File -Recurse -ErrorAction SilentlyContinue |
@@ -1522,7 +1724,7 @@ function Test-RkScheduledTaskArmed {
   # task the caller cares about is Disabled, so a check that compared this
   # against Get-ScheduledTask could only ever compare $false with $false. A
   # test that cannot go red in the dangerous direction is not a test
-  # (the project notes (verification-that-cannot-fail)). With the pattern as a
+  # (knowledge/失敗と教訓/検証手段そのものが壊れている形の実例集.md). With the pattern as a
   # parameter, the self-test can point it at a task it can SEE is enabled and
   # require a yes.
   param([Parameter(Mandatory)][string]$NamePattern)
@@ -1656,7 +1858,8 @@ function Write-RkLog {
     [switch]$Quiet
   )
   $line = ('[{0}] {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Message)
-  if (-not $Quiet) { Write-Host $line }
+  # A dead console must not stop the line reaching the file below ([R-112]).
+  if (-not $Quiet) { try { Write-Host $line } catch {} }
 
   # Losing log lines silently is the worst failure mode a forensic log has: the
   # reader concludes the code never ran. Observed 2026-08-28 - two consecutive

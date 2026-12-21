@@ -22,7 +22,7 @@
     "HOW THE ART GETS HERE. Do not re-run the importer by hand - run the script that",
     "remembers every edit:",
     "",
-    "    powershell -STA -File harness\\ui\\stage\\build-belka.ps1",
+    "    pwsh -STA -File harness\\ui\\stage\\build-belka.ps1",
     "",
     "It imports the three generated pictures and then applies the DECLARED edits with",
     "rk-derive.ps1 (which palette entry is the status light, which rectangle holds an eye).",
@@ -97,16 +97,23 @@
         "run": "run",
         "care": "care",
         "halt": "halt",
-        "sleep": "sleep"
+        "sleep": "sleep",
+        "hand": "hand",
+        "hand-draft": "hand-draft"
       },
       "anim": {
         "run": {
+          "_note": "breathing [R-121]: breath.0 is run.0 with the chest and shoulders (cells 58-162 x 70-125) one row higher - below the eye layer, so the eyes stay put. Rest 1.2s, in 1.4s, rest 0.6s, the glow dips 0.4s: one 3.6s cycle, about a calm breath.",
           "frames": [
+            "run.0",
+            "breath.0",
             "run.0",
             "run.1"
           ],
           "hold": [
-            28,
+            12,
+            14,
+            6,
             4
           ]
         },
@@ -131,11 +138,36 @@
           ]
         },
         "sleep": {
+          "_note": "slower and deeper-feeling than run: 2.4s out, 2.0s in [R-121].",
           "frames": [
-            "run.1"
+            "run.1",
+            "breath.1"
           ],
           "hold": [
-            32
+            24,
+            20
+          ]
+        },
+        "hand": {
+          "_note": "the tablet hand-over [R-055][R-121]: she looks down at the tablet (hand.0), then holds it out to you (hand.1), and the tablet screen opens on that pose. Driven by rk-console's own 110ms timer for 8 ticks, so hold [4,5] = ticks 1-3 looking down, 4-8 holding out; tick 0 is never shown. Both frames came from ChatGPT through rk-gpt.py and were mapped onto this file's palette by rk-addframe.py, with the eye cells (94-123 x 40-60) kept from run.0.",
+          "frames": [
+            "hand.0",
+            "hand.1"
+          ],
+          "hold": [
+            4,
+            5
+          ]
+        },
+        "hand-draft": {
+          "_note": "PREVIEW ONLY, no button plays it (2026-12-18). Scene A as far as its pictures go: looking down (hand.0), then rising from the chair (hand.2, Gemini, the first pose whose head moves). belka-eye has a timeline of the same length that switches the eye layer off on hand.2, because the painted eyes belong to the old tilted face. When the stand and turn-the-tablet poses arrive, this becomes 'hand' and 'hand-draft' goes.",
+          "frames": [
+            "hand.0",
+            "hand.2"
+          ],
+          "hold": [
+            4,
+            6
           ]
         }
       }
@@ -222,13 +254,25 @@
           "hold": [
             12
           ]
+        },
+        "hand-draft": {
+          "_note": "in step with belka's hand-draft, tick for tick: the eyes while she looks down, then off.0 (an empty frame) once her head moves - the body's own eyes take over there.",
+          "frames": [
+            "run.0",
+            "off.0"
+          ],
+          "hold": [
+            4,
+            6
+          ]
         }
       },
       "byState": {
         "run": "run",
         "care": "care",
         "halt": "halt",
-        "sleep": "sleep"
+        "sleep": "sleep",
+        "hand-draft": "hand-draft"
       },
       "atPx": [
         -1,

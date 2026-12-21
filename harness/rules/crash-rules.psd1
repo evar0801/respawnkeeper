@@ -1,13 +1,13 @@
 # ============================================================
 # respawnkeeper Tier1 crash rule table  (LLM-FREE)
-# ASCII only (PS 5.1 parses BOM-less .ps1/.psd1 as ANSI).
+# Runs on PowerShell 7 (pwsh).
 #
 # Loaded with Import-PowerShellDataFile by rk-diagnose.ps1. Data only - no code.
 #
 # PROVENANCE. Every rule below was derived from crash reports that ACTUALLY
 # HAPPENED on this machine, not from imagination ([R-004]):
 #   - fc8 (Forge 1.20.1)            : 60 crash-reports, classified in
-#                                     ..\..\the project notes (crash-patterns)
+#                                     ..\..\knowledge\仕組み\fc8_crash-reports・logs統計分析とpokemoncraft再発リスク判定.md
 #   - pokemoncraft (NeoForge 1.21.1): 7 crash-reports under server\crash-reports\
 # The "evidence" field on each rule names where it came from. A rule with no
 # real crash behind it does not belong in this table.
@@ -111,7 +111,7 @@
     action      = 'CLEAR_WORLD_LOCK'
     autoFixable = $true
     severity    = 'blocker'
-    evidence    = 'fc8: the documented chain "Ticking entity crash -> ~180s save hang -> restart fails on session.lock" (the project notes (crash-patterns) section 1 item 2)'
+    evidence    = 'fc8: the documented chain "Ticking entity crash -> ~180s save hang -> restart fails on session.lock" (knowledge\仕組み\fc8_crash-reports・logs統計分析とpokemoncraft再発リスク判定.md section 1 item 2)'
     note        = 'Only safe because rk-repair.ps1 re-proves there is no live java for this ServerDir AND the port is free before touching world\. This is the single action that writes under world\.'
   },
 

@@ -2,7 +2,7 @@
 # 27 colours, median cut - deterministic, so re-importing the same
 # source reproduces this file exactly.
 #
-# source: harness\ui\stage\draw-bg\lit.0.png
+# source: draw-bg\lit.0.png
 # made by: rk-import-art.ps1 -Width 296 -Colors 36 -Scaling nearest
 #
 # THE STATUS LIGHT IS ALREADY IN THIS FILE. * (state colour) and + (the same

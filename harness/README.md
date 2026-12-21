@@ -17,6 +17,7 @@
 | `minecraft`（Forge / NeoForge） | ✅ **完全検証**（配置・起動・停止すべて実行済み） |
 | `valheim` | ✅ 配置・起動・停止を実サーバーで実行済み（2026-09-13。正本は `games\valheim.psd1` の `verified`） |
 | `palworld` `terraria` `tmodloader` | ⚠ **配置のみ実フォルダで検証。起動・停止は未実行** |
+| `7dtd` | ⚠ **複製で検証**（本物の exe と mod と捨てワールドで、起動・停止・強制終了からの復帰を実行）。本番は未適用で、`verified` は全部 `$false`。テンプレートの `backup` で再起動前にセーブを写す。ログオン時の起動は `rk-autostart.ps1` |
 | `corekeeper` | 🚧 ドラフト（サーバー未インストールのため実物なし） |
 | それ以外 | `rk-newgame.ps1` がその場で生成 → **実フォルダで検証してから採用** |
 
@@ -104,8 +105,22 @@
 **モデルは使わない**（数えて畳むのは算術）。単独でも走らせられる:
 
 ```bash
-powershell -File harness\rk-logscan.ps1 -ServerDir "<サーバーdir>" -SinceHours 24
+pwsh -File harness\rk-logscan.ps1 -ServerDir "<サーバーdir>" -SinceHours 24
 ```
+
+### Jev の見当（既定OFF）
+
+1段目の表に**どれも当たらなかった**クラッシュだけ、Jev（TypeSafe の判断専用モデル。文章を書かず、候補から1つ選んで確信度を返す）に
+「表のどの原因に近いか」を聞き、`diagnosis.json` の `jevHint` と要約の1行に**見当として**添える。
+
+- **判定ではない。** `action` は `ESCALATE` のまま、`rk-repair.ps1` は `jevHint` を読まない。外れても知らせの1行が外れるだけ。
+- 入れるには両方が要る: `profile.json` に `"jevHint": true`（か環境変数 `RK_JEV=1`）と、環境変数 `TYPESAFE_API_KEY`（キーは持ち主が作る）。
+- 送るのは crash-report の `-- System Details --` より前だけで、IP・UUID・Steam ID・Windows のユーザー名・プレイヤー名を伏せてから送る。
+- 候補の順を逆にした質問も同じ要求に入れ、両方が同じ答えで確信度 0.6 以上のときだけ `suggested`。それ以外は `unsure`／`none`／`error`（失敗しても診断は止まらない）。
+- 質問としきい値は `lib\rk-jev.ps1` の先頭の `$script:RkJev` に1か所にまとめてある。費用は入力100万トークンあたり $0.042（`jevHint.costUsd`）。
+- 試験: `pwsh -File harness\tests\Invoke-JevHintTest.ps1`（キー無し・ネット無し）。
+- **入れる前に1回校正する**: `pwsh -File harness\tests\Measure-JevHint.ps1`（キーが要る。正解の分かっている crash-report 11件＋どれにも当たらない作り物1件、約 $0.001）。
+  しきい値ごとの「出した見当の数・当たった数」の表が出るので、`MinConfidence` を選び、同時に `Model` を版（例 `jev-1.14.0`）に固定する。`-DryRun` ならキー無しで送る中身と費用の見積もりだけ。
 
 `profile.json` はテキストなので後から手で直せる。優先順位は
 **コマンドラインの switch > `profile.json` > `respawnkeeper.config.ps1` > 内蔵既定値**。
@@ -115,7 +130,7 @@ powershell -File harness\rk-logscan.ps1 -ServerDir "<サーバーdir>" -SinceHou
 ## まず打つコマンド（何も起動しない・安全）
 
 ```bash
-powershell -File harness\respawnkeeper.ps1 -ServerDir "<サーバーdir>" -CheckOnly
+pwsh -File harness\respawnkeeper.ps1 -ServerDir "<サーバーdir>" -CheckOnly
 ```
 
 ローダー種別・バージョン・**実際に `java -version` を叩いて確かめた Java**・ポート・レベル名・
@@ -174,17 +189,17 @@ powershell -File harness\respawnkeeper.ps1 -ServerDir "<サーバーdir>" -Check
 
 ```bash
 # 起動（run.bat / start_server.ps1 の代わり）。落ちても既定では再起動しない
-powershell -File harness\respawnkeeper.ps1 -ServerDir "<サーバーdir>"
+pwsh -File harness\respawnkeeper.ps1 -ServerDir "<サーバーdir>"
 
 # 無人復旧まで許す（自分で決めたときだけ）
-powershell -File harness\respawnkeeper.ps1 -ServerDir "<サーバーdir>" -AutoRestart -AutoRepair
+pwsh -File harness\respawnkeeper.ps1 -ServerDir "<サーバーdir>" -AutoRestart -AutoRepair
 ```
 
 **綺麗に止める** — パネル／コンソール窓の **停止** ボタン、または `rk-stop.bat`。
 同じことをコマンドでやるなら:
 
 ```bash
-powershell -Command "New-Item -ItemType File -Path '<サーバーdir>\STOP_SERVER'"
+pwsh -Command "New-Item -ItemType File -Path '<サーバーdir>\STOP_SERVER'"
 ```
 
 **今すぐ点検つきで再起動する** — パネル／コンソール窓の **メンテ再起動** ボタン、または `rk-restart.bat`。
@@ -193,7 +208,7 @@ powershell -Command "New-Item -ItemType File -Path '<サーバーdir>\STOP_SERVE
 **何も kill しない** — 綺麗に止まらなければ respawnkeeper は手を引く。
 
 ```bash
-powershell -Command "Set-Content -Path '<サーバーdir>\MAINTENANCE_NOW' -Value '0' -NoNewline"   # 中身の数字＝予告秒。空なら既定
+pwsh -Command "Set-Content -Path '<サーバーdir>\MAINTENANCE_NOW' -Value '0' -NoNewline"   # 中身の数字＝予告秒。空なら既定
 ```
 
 ### ボタンは「誰かが聞いているか」を先に確かめる
@@ -246,7 +261,7 @@ powershell -Command "Set-Content -Path '<サーバーdir>\MAINTENANCE_NOW' -Valu
 ### Windows 側で切っている場合はこちらが強い
 
 ```
-powershell -Command "Set-ItemProperty 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Notifications\Settings\respawnkeeper' -Name Enabled -Value 1"
+pwsh -Command "Set-ItemProperty 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Notifications\Settings\respawnkeeper' -Name Enabled -Value 1"
 ```
 
 ## 落ちたとき、中で何が起きるか
@@ -275,7 +290,7 @@ java 終了
 ハーネスが修復に入るとロックを取る。**サーバー配下に書く前に必ずこれを打つ**：
 
 ```bash
-powershell -File harness\rk-lock.ps1 -ServerDir "<サーバーdir>" -Check
+pwsh -File harness\rk-lock.ps1 -ServerDir "<サーバーdir>" -Check
 ```
 
 `FREE`（exit 0）なら書いてよい。`HELD` / `STALE`（exit 3）なら**読むだけにする**。
@@ -286,9 +301,9 @@ powershell -File harness\rk-lock.ps1 -ServerDir "<サーバーdir>" -Check
 ## 修復を巻き戻す
 
 ```bash
-powershell -File harness\rk-repair.ps1 -ServerDir "<dir>" -ListQuarantine
-powershell -File harness\rk-repair.ps1 -ServerDir "<dir>" -Undo last -Apply
-powershell -File harness\rk-repair.ps1 -ServerDir "<dir>" -Undo 20260826_210111 -Apply
+pwsh -File harness\rk-repair.ps1 -ServerDir "<dir>" -ListQuarantine
+pwsh -File harness\rk-repair.ps1 -ServerDir "<dir>" -Undo last -Apply
+pwsh -File harness\rk-repair.ps1 -ServerDir "<dir>" -Undo 20260826_210111 -Apply
 ```
 
 **削除は一切しない。全部 `quarantine\` へ移すだけ。**
@@ -298,7 +313,7 @@ powershell -File harness\rk-repair.ps1 -ServerDir "<dir>" -Undo 20260826_210111 
 ## 自己テスト
 
 ```bash
-powershell -File harness\tests\Invoke-SelfTest.ps1
+pwsh -File harness\tests\Invoke-SelfTest.ps1
 ```
 
 捨てディレクトリに偽サーバーを組み、**本物の java を本物の argfile 経路で起動して意図的に落とし**、

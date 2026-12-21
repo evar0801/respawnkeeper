@@ -1,6 +1,6 @@
 # ============================================================
 # tModLoader dedicated server (modded Terraria)
-# ASCII only. Data only.
+# Data only.
 #
 # LAYOUT RE-CHECKED 2026-09-12 against the real install (2026-08-27 first pass):
 #   C:\Program Files (x86)\Steam\steamapps\common\tModLoader\

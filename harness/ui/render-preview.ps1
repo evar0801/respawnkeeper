@@ -1,8 +1,7 @@
 # ============================================================
 # render-preview.ps1 - draw panel.xaml to a PNG without showing a window.
-# ASCII only (PS 5.1 decodes BOM-less .ps1 as ANSI; the sample text comes from
-# panel-strings.ja.json for that reason - writing it inline here broke the
-# parser once already).
+# Runs on PowerShell 7 (pwsh). The sample text comes from panel-strings.ja.json,
+# the same wording the window shows.
 #
 # WHY THIS EXISTS. A process launched by an agent gets no interactive desktop,
 # so Claude cannot see a window it just built [R-033], and screen access was
@@ -17,9 +16,9 @@
 # It renders SAMPLE rows by default, so every state - running, halted, notices,
 # empty - can be inspected without arranging for a server to be in that state.
 #
-#   powershell -STA -File harness\ui\render-preview.ps1
-#   powershell -STA -File harness\ui\render-preview.ps1 -Scenario live
-#   powershell -STA -File harness\ui\render-preview.ps1 -Scenario empty
+#   pwsh -STA -File harness\ui\render-preview.ps1
+#   pwsh -STA -File harness\ui\render-preview.ps1 -Scenario live
+#   pwsh -STA -File harness\ui\render-preview.ps1 -Scenario empty
 # ============================================================
 
 param(

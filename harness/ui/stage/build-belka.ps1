@@ -1,6 +1,6 @@
 # ============================================================
 # build-belka.ps1 - rebuild every piece of art the stage uses, from the
-# generated pictures, in one go. ASCII only (PS 5.1 decodes BOM-less as ANSI).
+# generated pictures, in one go. Runs on PowerShell 7 (pwsh).
 #
 # WHY THIS EXISTS. The stage art is not hand-drawn yet: it is a generated
 # picture plus a short list of DECLARED edits (which palette entry is the status
@@ -11,8 +11,8 @@
 #
 # It writes into art\ and prints what changed. It does NOT touch stage.json.
 #
-#   powershell -STA -File harness\ui\stage\build-belka.ps1
-#   powershell -STA -File harness\ui\stage\build-belka.ps1 -InDir <folder of the pngs>
+#   pwsh -STA -File harness\ui\stage\build-belka.ps1
+#   pwsh -STA -File harness\ui\stage\build-belka.ps1 -InDir <folder of the pngs>
 # ============================================================
 
 param(
@@ -21,7 +21,8 @@ param(
   [string]$Wide  = 'rk_coat_960103_00001_.png',         # her in the white coat and boots
   [string]$Near  = 'rk_near_940301_00001_.png',    # the close-up cut
   [string]$RailBg = 'rk_rail_bg_950101_00001_.png',      # the bed, from above, empty
-  [string]$RailBelka = 'rk_rail_hair_950203_00001_.png'   # her lying on it, longer hair
+  [string]$RailBelka = 'rk_rail_hair_950203_00001_.png',  # her lying on it, longer hair
+  [string]$HandDir = '%USERPROFILE%\Pictures\AIart\ベルカ\3_AI仕上げ'  # rk-gpt.py's output [R-121]
 )
 
 $ErrorActionPreference = 'Stop'
@@ -48,13 +49,13 @@ function Step($msg) { Write-Host ''; Write-Host ('== ' + $msg) }
 # 36 colours. The screens are one palette entry, so the whole room can BE the
 # status readout without anyone painting a mask.
 Step 'room -> art\bg-far.rkspr'
-& powershell -NoProfile -STA -ExecutionPolicy Bypass -File $import `
+& pwsh -NoProfile -STA -ExecutionPolicy Bypass -File $import `
   -In (Join-Path $InDir $Room) -Name 'bg-far' -Width 560 -Height 376 -Fit cover `
   -Colors 36 -Png -PngScale 2 -Force | Where-Object { $_ -match 'wrote|opaque|WARNING' }
 
 # P = #466AAC is the screen glow, G = #145680 the spill around it. Measured, not
 # guessed: they are the two brightest entries with five figures of pixels.
-& powershell -NoProfile -ExecutionPolicy Bypass -File $derive `
+& pwsh -NoProfile -ExecutionPolicy Bypass -File $derive `
   -File (Join-Path $art 'bg-far.rkspr') -Base 'idle.0' -Name 'lit.0' -Map 'P=*,G=+' -Force
 
 # ------------------------------------------------------------ the wide cut --
@@ -63,7 +64,7 @@ Step 'wide cut -> art\belka.rkspr'
 # Key first, shrink second. The importer then only has to reduce the colours:
 # it is handed RGBA at the final size, and alpha decides what is transparent.
 & $python $prekey (Join-Path $InDir $Wide) (Join-Path $tmp 'wide.png') 249 320 auto 40
-& powershell -NoProfile -STA -ExecutionPolicy Bypass -File $import `
+& pwsh -NoProfile -STA -ExecutionPolicy Bypass -File $import `
   -In (Join-Path $tmp 'wide.png') -Name 'belka' -Width 249 -Height 320 `
   -Scaling nearest -Colors 24 -FrameNames 'raw.0' -Png -PngScale 2 -Force |
   Where-Object { $_ -match 'wrote|opaque' }
@@ -72,31 +73,73 @@ Step 'wide cut -> art\belka.rkspr'
 # two eyes are not on one row. 13 pixels - too small to blink, the right size for
 # "the light is on".
 $wideEyes = '96-106,48-57; 109-120,42-50'
-& powershell -NoProfile -ExecutionPolicy Bypass -File $derive `
+& pwsh -NoProfile -ExecutionPolicy Bypass -File $derive `
   -File (Join-Path $art 'belka.rkspr') -Base 'raw.0' -Name 'run.0' `
   -Map 'Q=*,M=+' -Boxes $wideEyes -Force
-& powershell -NoProfile -ExecutionPolicy Bypass -File $derive `
+& pwsh -NoProfile -ExecutionPolicy Bypass -File $derive `
   -File (Join-Path $art 'belka.rkspr') -Base 'run.0' -Name 'run.1' `
   -Map '*=+' -Boxes $wideEyes -Force
+
+# Breathing [R-121]: the chest and shoulders one row up. The rectangle starts at
+# row 70, below the eye layer (rows 40-60), so the eyes do not come adrift.
+& $python (Join-Path $here 'rk-shift.py') (Join-Path $art 'belka.rkspr') run.0 breath.0 58 70 162 125 -1 --force
+& $python (Join-Path $here 'rk-shift.py') (Join-Path $art 'belka.rkspr') run.1 breath.1 58 70 162 125 -1 --force
+
+# The tablet hand-over [R-055][R-121]: two poses ChatGPT drew on top of the wide
+# cut, pasted back by rk-gpt.py, then mapped onto THIS file's palette (the
+# importer would build a palette of its own). The eye cells stay run.0's.
+foreach ($h in @(@('hand.0', '見下ろす'), @('hand.1', '差し出す'))) {
+  $src = Join-Path $HandDir ('ChatGPT_1_タブレット_' + $h[1] + '_体.png')
+  if (-not (Test-Path -LiteralPath $src)) { throw ('missing the hand-over picture ' + $src + ' - stage.json plays ' + $h[0]) }
+  $png = Join-Path $tmp ($h[0] + '.png')
+  & $python $prekey $src $png 249 320 auto 40
+  & $python (Join-Path $here 'rk-addframe.py') (Join-Path $art 'belka.rkspr') run.0 $h[0] $png --keep 94,40,123,60 --force
+}
+
+# Scene A, standing up to show the tablet - the poses where the HEAD MOVES
+# (docs\ベルカのアニメ_要件定義と制作の道.md section 5-1). Drawn by Gemini, pasted
+# back by rk-gpt.py WITHOUT the face protection ('_顔が動く' in the file name),
+# because the original, tilted face pasted over the new one left a seam. So
+# unlike hand.0/hand.1 nothing is kept from run.0:
+#   - no --keep: the eye layer is switched off on these frames (stage.json gives
+#     belka-eye an 'off.0' for them) and the eyes drawn in the body are used;
+#   - --no-marks: run.0's status marks sit where the OLD eyes were;
+#   - and NO new marks on this pose's irises. Tried first (Q/M -> * and + by
+#     rectangle) and dropped the same day: the iris became one flat state colour
+#     (white in the preview, cyan in the window) beside the eye layer's green
+#     gradient. the eyes still looked wrong, probably because the mechanism was too complicated.
+#     So for the second or so the scene lasts the eyes are Gemini's green and do
+#     not carry the state colour; it is back when the seated frames return.
+# One row per pose: frame, picture in $HandDir. The next pose is one more row.
+$faceMoves = @(
+  ,@('hand.2', 'ChatGPT_1_A_腰を浮かす_体.png')
+)
+foreach ($p in $faceMoves) {
+  $src = Join-Path $HandDir $p[1]
+  if (-not (Test-Path -LiteralPath $src)) { throw ('missing the scene A picture ' + $src + ' - stage.json plays ' + $p[0]) }
+  $png = Join-Path $tmp ($p[0] + '.png')
+  & $python $prekey $src $png 249 320 auto 40
+  & $python (Join-Path $here 'rk-addframe.py') (Join-Path $art 'belka.rkspr') run.0 $p[0] $png --no-marks --force
+}
 
 # ----------------------------------------------------------- the close-up --
 # The cut the reference is actually made of: the eye is ~40px across here, which
 # is above the 22px line where the iris gradient survives.
 Step 'close-up -> art\belka-near.rkspr'
-& powershell -NoProfile -STA -ExecutionPolicy Bypass -File $import `
+& pwsh -NoProfile -STA -ExecutionPolicy Bypass -File $import `
   -In (Join-Path $InDir $Near) -Name 'belka-near' -Width 560 -Height 376 -Fit cover `
   -Colors 36 -FrameNames 'raw.0' -Png -PngScale 1 -Force | Where-Object { $_ -match 'wrote|opaque' }
 
 # Two rectangles, because the head is tilted and the eyes are not on one row.
 $eyes = '212-264,151-175; 322-374,179-199'
 $iris = (@('1','V','N','J','L','X','4','5','K','M') | ForEach-Object { $_ + '=*' }) -join ','
-& powershell -NoProfile -ExecutionPolicy Bypass -File $derive `
+& pwsh -NoProfile -ExecutionPolicy Bypass -File $derive `
   -File (Join-Path $art 'belka-near.rkspr') -Base 'raw.0' -Name 'near.0' -Map $iris -Boxes $eyes -Force
-& powershell -NoProfile -ExecutionPolicy Bypass -File $derive `
+& pwsh -NoProfile -ExecutionPolicy Bypass -File $derive `
   -File (Join-Path $art 'belka-near.rkspr') -Base 'near.0' -Name 'near.1' -Map '*=+' -Boxes $eyes -Force
 # The overlay's off state. A layer has no visibility flag, so "not showing" is a
 # frame with nothing in it.
-& powershell -NoProfile -ExecutionPolicy Bypass -File $derive `
+& pwsh -NoProfile -ExecutionPolicy Bypass -File $derive `
   -File (Join-Path $art 'belka-near.rkspr') -Base 'raw.0' -Name 'idle.0' -Blank -Force
 
 # --------------------------------------------------------------- the rail --
@@ -121,11 +164,11 @@ $drawBg = Join-Path $here 'draw-bg'
 $handBg = Join-Path $drawBg 'lit.0.png'
 if (Test-Path -LiteralPath $handBg) {
   Write-Host ('  rail-bg: using the hand-painted ' + (Split-Path -Leaf $handBg))
-  & powershell -NoProfile -STA -ExecutionPolicy Bypass -File $draw `
+  & pwsh -NoProfile -STA -ExecutionPolicy Bypass -File $draw `
     -Name 'rail-bg' -From $drawBg -Colors 36 -NoPng |
     Where-Object { $_ -match 'wrote|markers' }
 } else {
-& powershell -NoProfile -STA -ExecutionPolicy Bypass -File $import `
+& pwsh -NoProfile -STA -ExecutionPolicy Bypass -File $import `
   -In (Join-Path $InDir $RailBg) -Name 'rail-bg' -Width 296 -Height 600 -Fit cover `
   -Colors 36 -Png -PngScale 1 -Force | Where-Object { $_ -match 'wrote|opaque' }
 
@@ -138,16 +181,14 @@ if (Test-Path -LiteralPath $handBg) {
 # The box is the only thing that separates a sign from a bedspread. [R-067]
 $signBox = '190-292,38-82; 46-96,62-82'
 $signMap = '9=*,8=*,7=*,2=*,3=*,6=*,4=*,5=*,1=+,Z=+,W=+,V=+,X=+,Y=+,0=+'
-& powershell -NoProfile -ExecutionPolicy Bypass -File $derive `
+& pwsh -NoProfile -ExecutionPolicy Bypass -File $derive `
   -File (Join-Path $art 'rail-bg.rkspr') -Base 'idle.0' -Name 'lit.0' `
   -Map $signMap -Boxes $signBox -Force
 
 # THE SIGNS SAY SOMETHING, and what they say does not come out of the generator.
 # The big one over the headboard carries five characters meaning "lying down in
 # idleness"; the little clock on the left reads a radical sign and BELKA. (The
-# words are not written here - this file is ASCII, because PS 5.1 reads a
-# BOM-less script as ANSI. They are in paint-signs.py and in DECISIONS.md
-# [R-092].)
+# words are in paint-signs.py and in DECISIONS.md [R-092].)
 #
 # It runs BETWEEN the two derive steps because it needs lit.0 to know which
 # cells the sign has enclosed, and it writes into idle.0 - so lit.0 has to be
@@ -168,10 +209,10 @@ $signMap = '9=*,8=*,7=*,2=*,3=*,6=*,4=*,5=*,1=+,Z=+,W=+,V=+,X=+,Y=+,0=+'
 & $python (Join-Path $here 'paint-signs.py')
 if ($LASTEXITCODE -ne 0) { throw ('paint-signs.py failed with exit code ' + $LASTEXITCODE) }
 
-& powershell -NoProfile -ExecutionPolicy Bypass -File $derive `
+& pwsh -NoProfile -ExecutionPolicy Bypass -File $derive `
   -File (Join-Path $art 'rail-bg.rkspr') -Base 'idle.0' -Name 'lit.0' `
   -Map $signMap -Boxes $signBox -Force
-& powershell -NoProfile -ExecutionPolicy Bypass -File $derive `
+& pwsh -NoProfile -ExecutionPolicy Bypass -File $derive `
   -File (Join-Path $art 'rail-bg.rkspr') -Base 'lit.0' -Name 'lit.1' `
   -Map '*=+' -Boxes $signBox -Force
 }
@@ -193,7 +234,7 @@ if (Test-Path -LiteralPath $railHand) {
   & $python $prekey (Join-Path $InDir $RailBelka) (Join-Path $tmp 'rail.png') 260 434 auto 40
   $railSrc = (Join-Path $tmp 'rail.png')
 }
-& powershell -NoProfile -STA -ExecutionPolicy Bypass -File $import `
+& pwsh -NoProfile -STA -ExecutionPolicy Bypass -File $import `
   -In $railSrc -Name 'belka-rail' -Width 260 -Height 434 `
   -Scaling nearest -Colors 32 -FrameNames 'idle.0' -Png -PngScale 2 -Force |
   Where-Object { $_ -match 'wrote|opaque' }
@@ -240,9 +281,15 @@ if (-not (Test-Path -LiteralPath $eyeMask)) {
 } else {
   & $python $genEye
   if ($LASTEXITCODE -ne 0) { throw 'gen-eye.py failed' }
-  & powershell -NoProfile -STA -ExecutionPolicy Bypass -File $draw `
+  & pwsh -NoProfile -STA -ExecutionPolicy Bypass -File $draw `
     -Name 'belka-eye' -From (Join-Path $here 'draw-eye') -Colors 36 -NoPng |
     Where-Object { $_ -match 'wrote|distinct' }
+  # The eye layer's off state, for the frames where the head moves (hand.2 and
+  # on): the hand-painted eyes belong to the original tilted face, and over a
+  # face that has moved they read as a second pair of eyes. A layer has no
+  # visibility flag, so "not showing" is a frame with nothing in it.
+  & pwsh -NoProfile -ExecutionPolicy Bypass -File $derive `
+    -File (Join-Path $art 'belka-eye.rkspr') -Base 'run.0' -Name 'off.0' -Blank -Force
 }
 
 Write-Host ''

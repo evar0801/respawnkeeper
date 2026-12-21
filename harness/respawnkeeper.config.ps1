@@ -1,6 +1,6 @@
 # ============================================================
 # respawnkeeper - tunable settings
-# ASCII only. Dot-sourced by respawnkeeper.ps1 AFTER its built-in defaults, so
+# Dot-sourced by respawnkeeper.ps1 AFTER its built-in defaults, so
 # anything set here overrides them. Edit this file for routine tuning; do not
 # edit respawnkeeper.ps1.
 #
@@ -54,7 +54,7 @@ $StopTimeoutSec     = 120
 
 # ---- Tier2 / Tier3 escalation (empty = off) --------------------------------
 # Runs only when Tier1's table had no match. The hook is called as:
-#   powershell -File <hook> -ServerDir <dir> -DiagnosisFile <json> -ResultFile <txt>
+#   pwsh -File <hook> -ServerDir <dir> -DiagnosisFile <json> -ResultFile <txt>
 # and must write the verdict as the FIRST LINE of <ResultFile>:
 #   FIXED: <what was changed>   |   HALT: <why>   |   SECURITY-HALT: <why>
 # It must never start the server. See hooks\escalate-claude.ps1 for the one

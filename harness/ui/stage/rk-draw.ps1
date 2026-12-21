@@ -1,6 +1,6 @@
 # ============================================================
 # rk-draw.ps1 - the one command between "I drew something" and "the window
-# shows it". ASCII only (PS 5.1 decodes a BOM-less .ps1 as ANSI).
+# shows it". Runs on PowerShell 7 (pwsh).
 #
 # WHY THIS EXISTS. rk-import-art.ps1 is the general tool and takes eleven
 # switches, because it also has to turn a 832x1216 generated illustration into a
@@ -151,11 +151,11 @@ if ($Pulse) {
     $hasStar = $false
     foreach ($row in @($s.Frames[$fr])) { if ($row.Contains('*')) { $hasStar = $true; break } }
     if (-not $hasStar) { continue }
-    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here 'rk-derive.ps1') `
+    & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here 'rk-derive.ps1') `
       -File $sprite -Base $fr -Name $pair -Map '*=+' -Force
   }
 }
 
 Write-Host ''
 Write-Host ('look at it:  ' + (Join-Path $art ($Name + '.x' + $PngScale + '.png')))
-Write-Host ('check it:    powershell -File harness\ui\rk-panel.ps1 -Once')
+Write-Host ('check it:    pwsh -File harness\ui\rk-panel.ps1 -Once')

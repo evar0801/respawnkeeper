@@ -1,6 +1,6 @@
 # ============================================================
 # rk-modgraph.ps1 - who depends on whom, and who is watching
-# ASCII only (PS 5.1 decodes BOM-less .ps1 as ANSI). Dot-sourced by rk-common.
+# Runs on PowerShell 7 (pwsh). Dot-sourced by rk-common.
 #
 # WHY THIS EXISTS. "Quarantine the mod that crashed" sounds like removing one
 # thing. On the real pokemoncraft install it is not:

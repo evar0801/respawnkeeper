@@ -1,6 +1,6 @@
 # ============================================================
 # rk-games.ps1 - the game template layer (dot-sourced; functions only)
-# ASCII only (PS 5.1 decodes BOM-less .ps1 as ANSI).
+# Runs on PowerShell 7 (pwsh).
 #
 # WHY THIS EXISTS. Everything respawnkeeper needs to know about a server is
 # game-specific: how to start it, how to stop it WITHOUT losing the save, where
@@ -53,11 +53,40 @@ function Test-RkPathClaim {
   return (Test-Path -LiteralPath $p)
 }
 
+function Expand-RkTemplateTokens {
+  # Turns {leaf} into the ServerDir's own folder name, for a template that says
+  # perInstance = $true. One game, several configurations of it on one install:
+  # 7 Days to Die runs vanilla and modded out of the same server\ folder, and each
+  # gets a thin ServerDir of its own so state, policy and crash history stay apart
+  # ([R-116]). Two near-identical template files would drift; this is one file.
+  #
+  # DONE HERE AND NOWHERE ELSE, on the way out of the lookup, so everything
+  # downstream only ever sees plain strings. Reading {leaf} at each use is how a
+  # field ends up in a place the template layer does not reach. Returns a copy:
+  # one template object can serve two ServerDirs in the same process.
+  param([Parameter(Mandatory)][string]$ServerDir, [Parameter(Mandatory)]$Template)
+  if (-not $Template.perInstance) { return $Template }
+  $leaf = Split-Path -Leaf ([System.IO.Path]::GetFullPath($ServerDir).TrimEnd('\', '/'))
+  $walk = {
+    param($v)
+    if ($v -is [string]) { return $v.Replace('{leaf}', $leaf) }
+    if ($v -is [System.Collections.IDictionary]) {
+      $o = @{}
+      foreach ($k in $v.Keys) { $o[$k] = & $walk $v[$k] }
+      return $o
+    }
+    if ($v -is [array]) { return , @($v | ForEach-Object { & $walk $_ }) }
+    return $v
+  }
+  return (& $walk $Template)
+}
+
 function Get-RkGameMatch {
   # Scores one template against one folder. Returns @{ matched; score; missing }.
   #   allOf - every one of these must exist, or it is not this game
   #   anyOf - at least one must exist (empty = no constraint)
   param([Parameter(Mandatory)][string]$ServerDir, [Parameter(Mandatory)]$Template)
+  $Template = Expand-RkTemplateTokens -ServerDir $ServerDir -Template $Template
   $missing = @()
   $score = 0
   foreach ($c in @($Template.detect.allOf)) {
@@ -89,7 +118,7 @@ function Find-RkGame {
   }
   if ($hits.Count -eq 0) { return $null }
   $best = $hits | Sort-Object @{Expression={$_.score};Descending=$true}, @{Expression={$_.claims};Descending=$true} | Select-Object -First 1
-  return $best.template
+  return (Expand-RkTemplateTokens -ServerDir $ServerDir -Template $best.template)
 }
 
 function Test-RkGameTemplate {
@@ -98,6 +127,7 @@ function Test-RkGameTemplate {
   # profile, so a wrong guess can never quietly drive a real server.
   # Returns @{ ok; problems; warnings }.
   param([Parameter(Mandatory)][string]$ServerDir, [Parameter(Mandatory)]$Template)
+  $Template = Expand-RkTemplateTokens -ServerDir $ServerDir -Template $Template
   $problems = @()
   $warnings = @()
 
@@ -195,7 +225,7 @@ function Resolve-RkLaunch {
       if ($Template.launch.args) { $extra = ' ' + ($Template.launch.args -join ' ') }
       if ($ext -eq '.ps1') {
         return @{
-          exe = (Get-Command powershell).Source
+          exe = (Get-Command pwsh).Source
           arguments = ('-NoProfile -ExecutionPolicy Bypass -File "' + $script + '"' + $extra)
           workingDir = $ServerDir
           captureStdout = [bool]$Template.capture.stdout
@@ -240,7 +270,14 @@ function Get-RkGameProcesses {
   $names = @($Template.process.names | Where-Object { $_ })
   if ($names.Count -eq 0) { return @() }
   $wanted = @($names | ForEach-Object { [System.IO.Path]::GetFileNameWithoutExtension($_).ToLower() })
-  return @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $wanted -contains $_.ProcessName.ToLower() })
+  # ZERO THREADS = ALREADY EXITED ([R-110], 2026-10-14). A process that has ended
+  # keeps its pid and name for as long as anybody still holds a handle to it, but
+  # it has no threads and can never run again. One such shell (valheim_server,
+  # 32 KB, no command line) was counted as "already running" here and made every
+  # later start ABORT. Counting threads is a property of the OS, not of a game.
+  return @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+    ($wanted -contains $_.ProcessName.ToLower()) -and ($_.Threads.Count -gt 0)
+  })
 }
 
 function Get-RkStopPlan {
@@ -270,6 +307,7 @@ function Get-RkStopPlan {
     # arm the supervisor logs "no clean stop is known for this game" immediately
     # before carrying out a stop it does know how to make.
     'ctrlc'  { $plan.describe = 'send Ctrl+C to the console the server runs in (everything sharing that console gets it)' }
+    'telnet' { $plan.describe = ('send "' + $plan.command + '" to the server''s local telnet console') }
     default  { $plan.describe = 'no clean stop is known for this game - a human has to stop it' }
   }
   return $plan

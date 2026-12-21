@@ -1,6 +1,6 @@
 # ============================================================
 # Terraria dedicated server (vanilla TerrariaServer.exe)
-# ASCII only. Data only.
+# Data only.
 #
 # LAYOUT VERIFIED 2026-08-27 against the real install:
 #   ...\steamapps\common\Terraria\

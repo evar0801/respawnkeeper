@@ -1,6 +1,6 @@
 # ============================================================
 # rk-entry.ps1 - the ONE place that decides what a double-click does.
-# ASCII only (PS 5.1 decodes a BOM-less .ps1 as ANSI).
+# Runs on PowerShell 7 (pwsh).
 #
 # WHY THIS FILE EXISTS (2026-09-13, [R-080])
 #
@@ -162,7 +162,7 @@ switch ($Task) {
     }
 
     $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName         = (Get-Command powershell).Source
+    $psi.FileName         = (Get-Command pwsh).Source
     $psi.Arguments        = ('-NoProfile -STA -ExecutionPolicy Bypass -File "' + $script + '"')
     $psi.UseShellExecute  = $false
     $psi.CreateNoWindow   = $true

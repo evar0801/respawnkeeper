@@ -1,5 +1,5 @@
 {
-  "_why": "日本語の文言をここに置く理由: PowerShell 5.1 は BOM 無しの .ps1 を ANSI として読むので、スクリプト本体に日本語を書くとパーサが壊れる（the project notes (powershell51-gotchas)）。BOM を付ける手もあるが、このハーネスは『.ps1 は全部 ASCII、日本語は外』で統一してある。rk-logscan.ps1 は Get-Content -Encoding UTF8 で明示的に読むので、BOM の有無に関係なく正しく解釈される。文言を直したいときはこのファイルだけ触ればよい。",
+  "_why": "（2026-10-16 から pwsh 7 で動くので、下の 5.1 の理由はもう効かない。文言を1か所に置き、英語に切り替えられる形として残している・[R-111]）日本語の文言をここに置く理由: PowerShell 5.1 は BOM 無しの .ps1 を ANSI として読むので、スクリプト本体に日本語を書くとパーサが壊れる（knowledge/失敗と教訓/この実装で踏んだPowerShell_5.1の罠4件.md）。BOM を付ける手もあるが、このハーネスは『.ps1 は全部 ASCII、日本語は外』で統一してある。rk-logscan.ps1 は Get-Content -Encoding UTF8 で明示的に読むので、BOM の有無に関係なく正しく解釈される。文言を直したいときはこのファイルだけ触ればよい。",
 
   "title": "# 日次ログ点検 — {0} ({1})",
   "h_machine": [

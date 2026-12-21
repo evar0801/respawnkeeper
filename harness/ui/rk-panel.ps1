@@ -1,6 +1,6 @@
 # ============================================================
-# rk-panel.ps1 - the control panel window. ASCII only (PS 5.1 decodes BOM-less
-# .ps1 as ANSI). Japanese lives in panel-strings.ja.json, layout in panel.xaml,
+# rk-panel.ps1 - the control panel window. Runs on PowerShell 7
+# (pwsh). Japanese lives in panel-strings.ja.json, layout in panel.xaml,
 # and everything it KNOWS is in panel-model.ps1.
 #
 # WHY THIS EXISTS. Everything shown here was already being written to disk -
@@ -19,8 +19,8 @@
 # script a person would have typed and then check the result. Nothing here ever
 # opens world\, mods\ or config\.
 #
-#   powershell -STA -File harness\ui\rk-panel.ps1
-#   powershell -STA -File harness\ui\rk-panel.ps1 -Once   # print the model, no window
+#   pwsh -STA -File harness\ui\rk-panel.ps1
+#   pwsh -STA -File harness\ui\rk-panel.ps1 -Once   # print the model, no window
 # ============================================================
 
 param(
@@ -221,7 +221,7 @@ function Start-RkConsole([string]$dir) {
   # -STA because it opens a window; hidden host window because the console IS
   # the window - a cmd box behind it would be the thing this replaces.
   $psi = New-Object System.Diagnostics.ProcessStartInfo
-  $psi.FileName = 'powershell.exe'
+  $psi.FileName = 'pwsh.exe'
   $psi.Arguments = ('-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "' +
                     (Join-Path $PSScriptRoot 'rk-console.ps1') + '" -ServerDir "' + $dir + '"')
   $psi.UseShellExecute = $false
@@ -315,6 +315,31 @@ $script:FleetWallet = $null     # the last wallet actually read
 # done, whereas offering the wallet on a machine with no CLI is a dead end.
 $script:ClaudeReady = $false
 
+# The skyline over the cards: one tower per server, lit in the state colour,
+# rain when the model tier is signed out (rk-city.ps1). 2026-11-14 [R-119]:
+# the theme flag (CityOn) has been reserving a 208px band and growing the window
+# by 170px since 2026-09-12, but only render-preview.ps1 ever DREW into it - the
+# live window left the band empty, which read as a layout fault at the top of
+# the screen. Drawn here on each data refresh and on resize, NOT on the 400ms
+# sprite clock: it rebuilds its rectangles from scratch, and the freezes chased
+# in [R-095] were exactly this kind of per-tick UI-thread work.
+function Update-RkPanelCity {
+  try {
+    # Actual size once the window is on screen; before that (the first refresh,
+    # and -RenderTo, which never shows it) the size it is about to open at -
+    # the same numbers render-preview.ps1 hands the city.
+    $w = $win.ActualWidth; $h = $win.ActualHeight
+    if ($w -le 0) { $w = $win.Width }
+    if ($h -le 0) { $h = $win.Height }
+    if ([double]::IsNaN($w) -or [double]::IsNaN($h) -or $w -le 0 -or $h -le 0) { return }
+    $signedOut = ($BannerGlobal.Visibility -eq 'Visible')
+    [void](Update-RkCity -Window $win -Rows $script:PanelRows -Width $w -Height $h -Tick $script:KeeperTick -SignedOut $signedOut)
+  } catch {
+    # Never fatal - the cards are the window; the city is a picture of them.
+    Write-RkTrace ('panel: city draw failed: ' + $_.Exception.Message)
+  }
+}
+
 function Apply-PanelData {
   param($Data)
   $rows = $Data.Rows
@@ -361,6 +386,8 @@ function Apply-PanelData {
   } else {
     $BannerGlobal.Visibility = 'Collapsed'
   }
+  # After the banner, because the rain is read off it.
+  Update-RkPanelCity
 
   # THE FOOTER BUTTON NAMES WHAT IS MISSING, not a phase of setup. ClaudeReady
   # is "there is a claude command AND it is logged in", read by the same
@@ -738,7 +765,7 @@ function Start-AddServer {
   }
 
   $psi = New-Object System.Diagnostics.ProcessStartInfo
-  $psi.FileName  = 'powershell.exe'
+  $psi.FileName  = 'pwsh.exe'
   $psi.Arguments = ('-NoProfile -ExecutionPolicy Bypass -File "' + $setup +
                     '" -ServerDir "' + $script:AddDir + '" -Policy ' + $script:AddPolicy +
                     ' -NonInteractive -NoLaunch')
@@ -1414,7 +1441,7 @@ function Start-MaintProcess([string]$argline) {
   $script:MaintLog = [System.IO.Path]::GetTempFileName()
   $psi = New-Object System.Diagnostics.ProcessStartInfo
   $psi.FileName  = 'cmd.exe'
-  $psi.Arguments = ('/c powershell.exe -NoProfile -ExecutionPolicy Bypass ' + $argline +
+  $psi.Arguments = ('/c pwsh.exe -NoProfile -ExecutionPolicy Bypass ' + $argline +
                     ' > "' + $script:MaintLog + '" 2>&1')
   $psi.UseShellExecute = $false
   $psi.CreateNoWindow  = $true
@@ -1855,6 +1882,9 @@ if ((-not $NoAutoRefresh) -and (-not $RenderTo)) {
     })
   $anim.Start()
   $win.Add_Closed({ $anim.Stop() })
+  # The towers are centred on the window width and stand on its bottom edge, so
+  # a resize has to redraw them; nothing else does between 4s refreshes.
+  $win.Add_SizeChanged({ Update-RkPanelCity })
 }
 
 # -RenderTo: the same window, the same data, rasterised instead of shown. The

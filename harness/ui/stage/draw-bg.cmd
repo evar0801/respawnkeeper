@@ -9,9 +9,9 @@ REM other pixel is yours and keeps its own colour.
 REM
 REM This replaces the generated backdrop: while draw-bg\lit.0.png exists,
 REM build-belka.ps1 uses it and does not run the sign painter.
-REM ASCII only: PowerShell 5.1 reads a BOM-less script as ANSI.
+REM Runs the script on PowerShell 7 (pwsh).
 setlocal
 cd /d "%~dp0"
-powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "%~dp0rk-draw.ps1" -Name rail-bg -From "%~dp0draw-bg" -Colors 36 -PngScale 2 %*
+pwsh -NoProfile -STA -ExecutionPolicy Bypass -File "%~dp0rk-draw.ps1" -Name rail-bg -From "%~dp0draw-bg" -Colors 36 -PngScale 2 %*
 echo.
 pause

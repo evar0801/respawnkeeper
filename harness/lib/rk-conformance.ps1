@@ -1,6 +1,6 @@
 # ============================================================
 # rk-conformance.ps1 - static conformance check for games\*.psd1 templates.
-# ASCII only (PS 5.1 decodes BOM-less .ps1 as ANSI). Dot-sourced; functions only.
+# Runs on PowerShell 7 (pwsh). Dot-sourced; functions only.
 #
 # WHAT THIS IS, AND WHAT IT IS NOT
 #
@@ -135,7 +135,7 @@ $script:RkConfLaunchKinds = @('script', 'exe', 'builtin')   # Resolve-RkLaunch
 # Send-RkCtrlC; before that split it existed only as an unnamed fallback inside
 # Request-RkClose, so a template that meant Ctrl+C had to declare 'close' and be
 # wrong. Leaving it off this list would report the implemented kind as missing.
-$script:RkConfStopKinds   = @('stdin', 'script', 'close', 'ctrlc')   # Request-RkStop
+$script:RkConfStopKinds   = @('stdin', 'script', 'close', 'ctrlc', 'telnet')   # Request-RkStop
 # 'udp' added 2026-09-14. This list said 'tcp' because the probe once WAS
 # Get-NetTCPConnection alone; Get-RkPortHolders has taken a -Protocol since
 # 2026-09-12 ([R-071]) and reads the UDP table (GetExtendedUdpTable, cmdlet
@@ -654,6 +654,14 @@ function Test-RkConfRequirement {
       if ($stopKind -eq 'script' -and (-not (Test-RkConfSet $Template 'stop.script'))) {
         return @{ met = $false; detail = 'stop.kind = ''script'' but stop.script is empty' }
       }
+      if ($stopKind -eq 'telnet') {
+        if (-not (Test-RkConfSet $Template 'stop.command')) {
+          return @{ met = $false; detail = 'stop.kind = ''telnet'' but stop.command is empty' }
+        }
+        if ((-not (Test-RkConfSet $Template 'paths.settingsFile')) -and (-not (Test-RkConfSet $Template 'process.telnetPort'))) {
+          return @{ met = $false; detail = 'stop.kind = ''telnet'' but neither paths.settingsFile nor process.telnetPort says where it listens' }
+        }
+      }
       return @{ met = $true; detail = ('stop.kind = ' + $stopKind) }
     }
 
@@ -685,7 +693,7 @@ function Test-RkConfRequirement {
       if ($bk -ne $stopKind) { return @{ met = $false; detail = ('broadcast.kind = ''' + $bk + ''' but the stop channel is ''' + $stopKind + '''') } }
       $sc = Test-RkConfRequirement -Template $Template -ReqId 'stopChannel' -Ctx $Ctx
       if ($sc.met -ne $true) { return @{ met = $false; detail = ('the shared channel does not work: ' + $sc.detail) } }
-      if ($bk -eq 'stdin' -and (-not (Test-RkConfSet $Template 'broadcast.format'))) {
+      if (($bk -eq 'stdin' -or $bk -eq 'telnet') -and (-not (Test-RkConfSet $Template 'broadcast.format'))) {
         return @{ met = $false; detail = 'broadcast.format is empty' }
       }
       return @{ met = $true; detail = ('broadcast.kind = ' + $bk + ', same channel as stop') }

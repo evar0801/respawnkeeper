@@ -1,6 +1,6 @@
 # ============================================================
 # rk-vitals.ps1 - how the server FEELS, read from the log and the process.
-# ASCII only (PS 5.1 decodes a BOM-less .ps1 as ANSI).
+# Runs on PowerShell 7 (pwsh).
 #
 # WHY NOT TPS. A real tick rate comes from asking the server (`forge tps`), and
 # this window has a standing rule that it never talks to the server to draw
@@ -149,7 +149,7 @@ function Get-RkLogTailInfo {
     } finally { $fs.Close() }
   } catch { return $empty }
   $text = [System.Text.Encoding]::UTF8.GetString($buf)
-  if ($text.IndexOf([char]0xFFFD) -ge 0) { $text = [System.Text.Encoding]::Default.GetString($buf) }
+  if ($text.IndexOf([char]0xFFFD) -ge 0) { $text = [System.Text.Encoding]::GetEncoding([System.Globalization.CultureInfo]::CurrentCulture.TextInfo.ANSICodePage).GetString($buf) }
   $lines = @($text -split "`r?`n")
   # The first line was cut mid-sentence by seeking to a byte offset. Drop it
   # rather than let half a line be matched against.

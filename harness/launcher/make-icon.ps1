@@ -1,7 +1,6 @@
 # ============================================================
 # make-icon.ps1 - build respawnkeeper.ico from a single source PNG.
-# ASCII only (PS 5.1 safe: a BOM-less script is read as ANSI, so no
-# non-ASCII characters anywhere in this file, comments included).
+# Runs on PowerShell 7 (pwsh).
 #
 # Crops a square region out of the source illustration (a face closeup),
 # resizes it to 16 / 32 / 48 / 256, and packs all four sizes into one
@@ -11,7 +10,7 @@
 # anymore when this file is present - it just embeds whatever is here.
 #
 # Re-run whenever the source art changes - same command, new PNG:
-#   powershell -File harness\launcher\make-icon.ps1 -SourcePng <path to new art>
+#   pwsh -File harness\launcher\make-icon.ps1 -SourcePng <path to new art>
 #
 # The crop rectangle below is tuned for the "belka face" reference art
 # (896x1152, orange background, character looking toward camera). If a
@@ -176,5 +175,5 @@ if ($PreviewPng) {
 foreach ($e in $entries) { if ($e.Bitmap) { $e.Bitmap.Dispose() } }
 
 Write-Host ''
-Say 'next: powershell -File harness\launcher\build-exe.ps1'
+Say 'next: pwsh -File harness\launcher\build-exe.ps1'
 Write-Host ''

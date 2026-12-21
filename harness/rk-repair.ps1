@@ -1,6 +1,6 @@
 # ============================================================
 # rk-repair.ps1 - applies ONE safe, reversible repair  (respawnkeeper stage 3)
-# ASCII only (PS 5.1 decodes BOM-less .ps1 as ANSI).
+# Runs on PowerShell 7 (pwsh).
 #
 # THREE RULES, and they are not negotiable:
 #   1. NEVER touch a running server. Proved from the machine every time via
@@ -15,10 +15,10 @@
 # why the default when a repair does not stick is HALT, not another attempt.
 #
 # Usage:
-#   powershell -File rk-repair.ps1 -ServerDir <dir>                  # dry run from diagnosis.json
-#   powershell -File rk-repair.ps1 -ServerDir <dir> -Apply
-#   powershell -File rk-repair.ps1 -ServerDir <dir> -Undo last
-#   powershell -File rk-repair.ps1 -ServerDir <dir> -ListQuarantine
+#   pwsh -File rk-repair.ps1 -ServerDir <dir>                  # dry run from diagnosis.json
+#   pwsh -File rk-repair.ps1 -ServerDir <dir> -Apply
+#   pwsh -File rk-repair.ps1 -ServerDir <dir> -Undo last
+#   pwsh -File rk-repair.ps1 -ServerDir <dir> -ListQuarantine
 #
 # Exit codes: 0 = repair applied (or dry run OK) | 3 = HALT (nothing done)
 #             2 = usage/precondition failure
@@ -485,7 +485,7 @@ try {
         RLog ($action + ' [' + $ruleId + '] -> ' + $what + '  (undo: rk-repair.ps1 -Undo ' + $stamp + ' -Apply)')
         Set-Result ('FIXED: ' + $action + ' ' + $what + ' (rule ' + $ruleId + '; undo stamp ' + $stamp + ')')
         Say ''
-        Say ('APPLIED. undo with:  powershell -File rk-repair.ps1 -ServerDir "' + $ServerDir + '" -Undo ' + $stamp + ' -Apply')
+        Say ('APPLIED. undo with:  pwsh -File rk-repair.ps1 -ServerDir "' + $ServerDir + '" -Undo ' + $stamp + ' -Apply')
       }
       else {
         Say ''

@@ -1,6 +1,6 @@
 # ============================================================
 # rk-palette.ps1 - read or change the COLOURS of an imported .rkspr, without
-# touching a single pixel. ASCII only (PS 5.1 decodes a BOM-less .ps1 as ANSI).
+# touching a single pixel. Runs on PowerShell 7 (pwsh).
 #
 # WHY THIS EXISTS. Three kinds of adjustment come up constantly once art is in:
 # "her eyes should be the other green", "this black is too heavy", "the lashes
@@ -10,7 +10,7 @@
 #   generate again -> a different picture. Same prompt, one word changed, and
 #                     the pose, the hands and the face all move. Whatever match
 #                     you already had is gone. (See
-#                     the image-generation notes)
+#                     the image-generation notes/手順/同じキャラで表情違いを作るにはinpaintしかない.md)
 #   paint by hand  -> hundreds of pixels edited to change one value that is
 #                     written once, on one line, in the legend.
 #   change the hex -> every pixel using that entry moves together, exactly,
@@ -27,9 +27,9 @@
 # entries from 6 to 8 - the median cut spent the rest on skin. Colour count is
 # not the lever for that; the source is.)
 #
-#   powershell -File rk-palette.ps1 -File art\belka.rkspr                  # show
-#   powershell -File rk-palette.ps1 -File art\belka.rkspr -Set "A=#343435"
-#   powershell -File rk-palette.ps1 -File art\belka.rkspr -Set "A=#343435,E=#4A4A4B"
+#   pwsh -File rk-palette.ps1 -File art\belka.rkspr                  # show
+#   pwsh -File rk-palette.ps1 -File art\belka.rkspr -Set "A=#343435"
+#   pwsh -File rk-palette.ps1 -File art\belka.rkspr -Set "A=#343435,E=#4A4A4B"
 #
 # Re-importing overwrites the file and loses this. Put the call in
 # build-belka.ps1 next to the derives, which is where the rest of the declared
