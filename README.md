@@ -1,5 +1,7 @@
 # respawnkeeper
 
+[![tests](https://github.com/evar0801/respawnkeeper/actions/workflows/test.yml/badge.svg)](https://github.com/evar0801/respawnkeeper/actions/workflows/test.yml)
+
 **ゲームサーバーが落ちたら、1回目で原因を特定し、直せるものだけ直して、起こし直す。直せないものは止まって人を待つ。**
 
 Windows / PowerShell 5.1 で動く、ゲームサーバーの見張り役。
